@@ -110,12 +110,18 @@
   function showTip(target) {
     const tip=tips[target.dataset.tip];if(!tip)return;hideTip();tooltipTarget=target;
     const box=$('formula-tooltip');box.innerHTML=`<span class="tooltip-eyebrow">CÁLCULO EXPLICADO</span><strong>${esc(tip.title)}</strong><code>${esc(tip.formula)}</code><b class="tooltip-result">${esc(tip.calculation)}</b><p>${esc(tip.meaning)}</p>`;box.hidden=false;target.setAttribute('aria-describedby','formula-tooltip');
-    const r=target.getBoundingClientRect(),b=box.getBoundingClientRect();const left=Math.max(12,Math.min(r.left,window.innerWidth-b.width-12));let top=r.bottom+9;if(top+b.height>window.innerHeight-12)top=r.top-b.height-9;top=Math.max(12,top);box.style.left=left+'px';box.style.top=top+'px';
+    positionTip();
+  }
+  function positionTip() {
+    if(!tooltipTarget)return;
+    const box=$('formula-tooltip'),r=tooltipTarget.getBoundingClientRect(),b=box.getBoundingClientRect();
+    if(r.bottom<0||r.top>window.innerHeight){hideTip();return;}
+    const left=Math.max(12,Math.min(r.left,window.innerWidth-b.width-12));let top=r.bottom+9;if(top+b.height>window.innerHeight-12)top=r.top-b.height-9;top=Math.max(12,top);box.style.left=left+'px';box.style.top=top+'px';
   }
   document.addEventListener('pointerover',event=>{clearTimeout(tooltipTimer);const trigger=event.target.closest('[data-tip]');if(trigger){if(trigger!==tooltipTarget)showTip(trigger);}else if(!event.target.closest('#formula-tooltip'))tooltipTimer=setTimeout(hideTip,180);});
   document.addEventListener('focusin',event=>{const trigger=event.target.closest('[data-tip]');if(trigger)showTip(trigger);else hideTip();});
   document.addEventListener('click',event=>{const trigger=event.target.closest('[data-tip]');if(trigger)showTip(trigger);else if(!event.target.closest('#formula-tooltip'))hideTip();});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape')hideTip();});window.addEventListener('resize',hideTip);window.addEventListener('scroll',hideTip,{passive:true});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')hideTip();});window.addEventListener('resize',hideTip);window.addEventListener('scroll',positionTip,{passive:true});
   $('charts').innerHTML=Object.keys(chartDefinitions).map(id=>`<article class="panel chart-card" id="chart-${id}"></article>`).join('');
   $('charts').addEventListener('click',event=>{const button=event.target.closest('[data-chart]');if(!button)return;const id=button.dataset.chart;chartModes[id]=button.dataset.mode;renderChart(id,M.distributions(selected)[id]);$(`chart-${id}`).querySelector(`[data-mode="${chartModes[id]}"]`).focus();persist();});
   ['fuente','jornada','edad','tipo','umbral'].forEach(id=>$(id).addEventListener('change',()=>{update();if(id==='fuente')persist();}));
