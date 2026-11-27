@@ -1,0 +1,55 @@
+﻿<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Trabajo grupal · Epidemiología</title><link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <header class="hero"><div class="hero-inner">
+    <a class="back-link" href="../../index.html">Volver a las asignaturas</a>
+    <div class="hero-heading"><div><p class="eyebrow">EPIDEMIOLOGÍA · TRABAJO GRUPAL</p><h1>Escuchar. Medir.<br><em>Comprender la experiencia.</em></h1><p>Covadonga · Espera acumulada y claridad al egreso.<br>Un laboratorio para ensayar la encuesta y explicar sus resultados.</p></div><div class="hero-mark" aria-hidden="true"><span>≥30</span><small>minutos de espera</small><div class="hero-mini-bars"><i></i><i></i><i></i><i></i><i></i></div><small>Una pregunta, datos para explorar.</small></div></div>
+    <div class="notice"><span class="tag">SIMULACIÓN DOCENTE</span><span>El ejemplo y las respuestas de prueba son ficticios. No representan resultados ni personas reales del centro.</span></div>
+  </div></header>
+  <main>
+    <nav class="tabs" aria-label="Secciones del trabajo"><a href="#dashboard" data-panel="dashboard" aria-current="page">Dashboard</a><a href="#encuesta" data-panel="encuesta">Probar encuesta <span id="test-count">0</span></a><a href="#modelo" data-panel="modelo">Fórmulas y modelo</a><a href="#datos" data-panel="datos">Mis registros</a></nav>
+    <p id="storage-status" class="status" role="status" hidden></p>
+    <section id="dashboard" class="page-panel" aria-labelledby="dashboard-title">
+      <div class="heading"><div><p class="eyebrow">DEL RECORRIDO A LOS RESULTADOS</p><h2 id="dashboard-title">Dashboard de experiencia usuaria</h2><p>Cambia los filtros. Cada indicador, fórmula y gráfico se recalcula con la misma selección.</p></div><button id="export" class="secondary">Descargar selección CSV</button></div>
+      <div class="filter-panel"><div class="filters">
+        <label>Datos a explorar<select id="fuente"><option value="ejemplo">Ejemplo · 501 encuestas</option><option value="pruebas">Mis respuestas de prueba</option><option value="todos">Ejemplo + mis pruebas</option></select></label>
+        <label>Jornada<select id="jornada"><option value="">Todas</option><option>Mañana</option><option>Tarde</option></select></label>
+        <label>Edad<select id="edad"><option value="">Todas</option><option>18–44</option><option>45–64</option><option>65 o más</option><option>Sin dato</option></select></label>
+        <label>Atención<select id="tipo"><option value="">Todas</option><option>Consulta</option><option>Examen</option><option>Procedimiento</option><option>Otro</option><option>Sin respuesta</option></select></label>
+        <label>Corte de espera<select id="umbral"><option value="30">30 min · principal</option><option value="20">20 min · sensibilidad</option><option value="45">45 min · sensibilidad</option></select></label>
+      </div><div class="filter-footer"><span id="selection-label"></span><button id="reset-filters" class="text-button">Restablecer filtros</button></div></div>
+      <div id="resultados" aria-live="polite" aria-atomic="true"></div>
+      <div class="section-heading"><div><p class="eyebrow">EXPLORACIÓN VISUAL</p><h3>Una encuesta, distintas miradas</h3></div><p>Alterna barras y circular en cada gráfico.</p></div><div id="charts" class="chart-grid"></div>
+      <article class="panel association-panel"><div class="heading"><div><p class="eyebrow">ESPERA Y CLARIDAD</p><h3>La comparación 2 × 2</h3></div><span class="label-badge">Asociación transversal</span></div><div id="association"></div></article>
+      <p class="footnote">Conteos sin ponderar ni ajustar por bloques. Estos resultados describen la simulación; no demuestran causalidad. Los colores distinguen indicadores, no significación estadística.</p>
+    </section>
+    <section id="encuesta" class="page-panel" aria-labelledby="survey-title" hidden>
+      <div class="heading"><div><p class="eyebrow">ENSAYAR EL INSTRUMENTO DEL GUION</p><h2 id="survey-title">Encuesta de salida</h2><p>Completa una visita ficticia y observa cómo cambia el análisis.</p></div><button id="fill-example" class="secondary">Rellenar un caso de ejemplo</button></div>
+      <div class="survey-layout"><form id="survey-form" novalidate>
+        <article class="panel consent-panel"><h3>Invitación y registro</h3><p>Queremos conocer su experiencia en esta visita. Participar es voluntario. Sus respuestas no cambian su atención. Puede omitir una pregunta o terminar cuando quiera. La información se analizará de forma agrupada, conforme al protocolo informado por el centro.</p>
+          <fieldset class="question"><legend>¿Acepta participar?</legend><div class="choices"><label><input type="radio" name="acepta" value="Sí" required><span>Sí</span></label><label><input type="radio" name="acepta" value="No"><span>No</span></label></div></fieldset>
+          <label class="check-line"><input type="checkbox" id="eligible" name="elegible" required><span>Usuario de 18 años o más que completa su atención presencial.</span></label>
+          <div class="form-grid metadata"><label>Folio<input name="folio" id="form-folio" readonly></label><label>Fecha de la visita ficticia<input name="fecha" type="date" required></label><label>Bloque<input name="bloque" type="number" min="1" max="42" step="1" required placeholder="1 a 42"></label><label>Jornada<select name="jornada" required><option value="">Seleccionar</option><option>Mañana</option><option>Tarde</option></select></label></div>
+          <p class="field-hint">Los datos de registro son necesarios para guardar la prueba. Las preguntas pueden omitirse. No ingresar nombres, RUT, teléfonos ni diagnósticos.</p>
+        </article><div id="survey-questions"></div>
+        <article class="panel"><label for="mejora" class="question-title">Prioridad de mejora opcional</label><p>Si pudiera elegir una sola mejora para que su atención sea más clara y oportuna, ¿cuál priorizaría?</p><textarea id="mejora" name="mejora" rows="3" maxlength="500" placeholder="Por ejemplo: instrucciones de salida más claras."></textarea><p class="field-hint">Usa únicamente información ficticia en este ensayo.</p></article>
+        <div class="form-actions"><button type="submit" id="save-survey">Guardar prueba y ver resultados</button><button type="button" id="reset-survey" class="secondary">Limpiar formulario</button></div><p id="form-status" class="status" role="status" tabindex="-1" hidden></p>
+      </form><aside class="survey-aside"><div class="panel preview-panel"><span class="label-badge">Vista previa</span><h3>Tu respuesta, en el modelo</h3><p>La clasificación principal usa el corte de 30 minutos del guion.</p><div id="form-preview" aria-live="polite"></div><p class="field-hint">Guardar agrega una respuesta local y abre el dashboard con tus pruebas. El ejemplo original de 501 registros se conserva.</p></div><div class="aside-note"><h3>Un instrumento para pilotear</h3><p>Se mantienen los seis módulos y las opciones del guion. El cuestionario es ad hoc y requiere revisión local antes de una aplicación real.</p></div></aside></div>
+    </section>
+    <section id="modelo" class="page-panel" aria-labelledby="model-title" hidden>
+      <p class="eyebrow">COMPRENDER CADA CÁLCULO</p><h2 id="model-title">Fórmulas que se explican</h2><p>Pasa el mouse, enfoca con el teclado o toca una etiqueta. Verás el cálculo y su interpretación con los datos seleccionados en el dashboard.</p><div id="formula-guide" class="formula-guide"></div>
+      <article class="panel"><h3>Donabedian: del proceso a la experiencia</h3><div class="concept-grid"><div><span class="label-badge">Estructura</span><p>Recursos, espacios y organización.</p></div><div><span class="label-badge">Proceso</span><p>Espera, orientación, coordinación y comunicación.</p></div><div><span class="label-badge">Resultado percibido</span><p>Claridad de los próximos pasos y experiencia global.</p></div></div><p>El modelo organiza la pregunta; no demuestra que la espera cause escasa claridad.</p></article>
+      <article class="panel"><h3>El diseño y sus denominadores</h3><p>Estudio observacional transversal analítico: una visita por adulto que completa atención presencial. La exposición principal es espera acumulada declarada ≥30 minutos. El resultado es percibir poco o nada claro qué hacer después.</p><p>La prevalencia descriptiva utiliza todas las respuestas válidas de claridad; la tabla 2 × 2 requiere además espera válida. «No sabe», omisiones y «no aplica» se conservan por separado. Las medidas son de prevalencia: este diseño no estima incidencia.</p><p>En un estudio real deben estimarse IC95% considerando bloques y probabilidades de inclusión, y examinarse edad, escolaridad, jornada, tipo de atención y faltantes. Aquí se muestran estimaciones descriptivas crudas, sin intervalos ni modelo ajustado.</p></article>
+      <article class="panel"><h3>Planificación de la muestra</h3><div id="sample-formulas" class="formula-list"></div><p>DEFF=1,30 y respuesta del 80 % son supuestos. El cálculo busca precisión para una proporción; no garantiza potencia para cada comparación ni representatividad. Las 630 invitaciones son una planificación, no un denominador de respuesta de este simulador.</p></article>
+    </section>
+    <section id="datos" class="page-panel" aria-labelledby="data-title" hidden>
+      <div class="heading"><div><p class="eyebrow">ENSAYOS GUARDADOS EN ESTE NAVEGADOR</p><h2 id="data-title">Mis registros de prueba</h2><p>Revisa tus respuestas, corrige una prueba o elimina la última si fue un ensayo.</p></div><button id="export-tests" class="secondary">Descargar mis pruebas CSV</button></div><div id="records"></div>
+      <article class="panel"><h3>Procedencia y alcance</h3><p>El guion informa como contexto de octubre de 2026 1.462 citas únicas, 989 atendidas y 820 pacientes distintos. Estas cifras de actividad son independientes de la simulación.</p><p>El conjunto de ejemplo genera 501 respuestas ficticias con semilla fija. Las pruebas que ingreses se almacenan solo en este navegador; no se envían al centro ni se sincronizan con otros dispositivos. La exportación CSV distingue ambos orígenes y conserva las omisiones.</p><p>Fuente: <em>Guion_Estudio_Epidemiologico_Covadonga.docx</em>, sección «Encuesta de salida propuesta» y reglas de codificación. Calendario tentativo del guion: 5 de abril al 30 de mayo de 2027. CG-CAHPS orienta dominios; este cuestionario no es una versión validada.</p><p>Para el trabajo de campo real, el equipo registra elegibles, invitaciones, respuestas, rechazos, incompletos y retiros por bloque, y controla participaciones repetidas fuera del cuestionario.</p></article>
+    </section><footer>Covadonga · Trabajo grupal Epidemiología · Laboratorio docente</footer>
+  </main><div id="formula-tooltip" class="tooltip" role="tooltip" hidden></div>
+  <script src="datos.js"></script><script src="calculos.js"></script><script src="formulario.js"></script><script src="dashboard.js"></script>
+</body></html>

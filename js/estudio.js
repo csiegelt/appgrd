@@ -36,7 +36,7 @@ const Estudio = (() => {
   const usageDate = value => value ? new Date(value).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : 'Sin consultas';
   const root = () => document.getElementById('tab-estudio');
   const economicsID = EconomiaIntegracion.find(st)?.id || ECONOMIA_ASIGNATURA.id;
-  const builtins = [SALUD_ASIGNATURA, CUANTITATIVAS_ASIGNATURA, { ...ECONOMIA_ASIGNATURA, id: economicsID }];
+  const builtins = [SALUD_ASIGNATURA, CUANTITATIVAS_ASIGNATURA, EPIDEMIOLOGIA_ASIGNATURA, { ...ECONOMIA_ASIGNATURA, id: economicsID }];
   const isEconomics = () => subject().id === economicsID;
   const subjects = () => [...builtins.map(b => st.subjects.find(s => s.id === b.id) || b), ...st.subjects.filter(s => !builtins.some(b => b.id === s.id))];
   const subject = () => subjects().find(s => s.id === st.selected) || SALUD_ASIGNATURA;
@@ -194,6 +194,7 @@ const Estudio = (() => {
     return usagePromise;
   }
   function resourcesPanel() {
+    if (subject().id === 'epidemiologia') return `<article class="study-panel"><h3>Trabajo grupal Epidemiología</h3><p>Encuesta de salida, simulación de 501 respuestas y análisis interactivo de espera y claridad.</p><div class="study-actions"><a class="study-btn" href="manual/epidemiologia/index.html">Abrir trabajo grupal y dashboard →</a></div><p class="study-footnote">Ejemplo ficticio para presentación; no son resultados del centro.</p></article>`;
     if (isEconomics()) return `<article class="study-panel econ-entry"><div><span class="study-eyebrow">APRENDER HACIENDO</span><h3>Laboratorio de Economía de la Salud</h3><p>Modifica los gráficos del documento, compara escenarios y resuelve ejercicios. Oferta, demanda, elasticidad, economías de escala, productividad, monopolio y seguros.</p><p class="study-footnote">Tablas editables, fórmulas opcionales y soluciones paso a paso. Disponible sin IA.</p></div><div class="study-actions">${button('resources', 'Abrir laboratorios interactivos →')}</div></article>`;
     if (subject().id !== 'herramientas-cuantitativas') return '';
     return `<article class="study-panel"><h3>Guía y gráficos editables</h3><p>Practica regresiones, chi cuadrado, búsquedas y Erlang con los datos de clase y ejemplos de salud. Cambia los datos y observa los resultados.</p><div class="study-actions">${button('resources', 'Abrir laboratorios interactivos')}<a class="study-btn secondary" href="manual/cuantitativas/ejercicios.xlsx" download>Descargar Excel editable</a><a class="study-btn secondary" href="manual/cuantitativas/guia.pdf" target="_blank" rel="noopener">Leer guía PDF</a></div><p class="study-footnote">La guía explica las discrepancias del archivo de chi cuadrado. Los ejemplos nuevos de salud son simulados.</p></article>`;
