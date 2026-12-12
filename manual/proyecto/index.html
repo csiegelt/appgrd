@@ -1,0 +1,78 @@
+﻿<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proyecto · App GRD</title>
+  <link rel="stylesheet" href="../../css/proyecto.css">
+  <script defer src="../../js/proyecto-contenido.js"></script>
+  <script defer src="../../js/proyecto-ejemplo.js"></script>
+  <script defer src="../../js/proyecto-ayuda.js"></script>
+  <script defer src="../../js/proyecto.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="top"><div class="wrap"><a href="../../index.html">← App GRD</a><h1>Proyecto</h1><p>Evalúa iniciativas y planifica su ejecución.</p></div></header>
+  <main id="main" class="wrap" tabindex="-1">
+    <section class="panel portfolio" aria-labelledby="portfolio-title">
+      <div class="heading">
+        <h2 id="portfolio-title">Mis proyectos</h2>
+        <div class="actions">
+          <button id="new" type="button">Nuevo proyecto</button>
+          <button id="example" class="secondary" type="button">Cargar proyecto de ejemplo</button>
+          <button id="import" class="secondary" type="button">Importar JSON</button>
+          <input id="file" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <p class="muted">Los datos se guardan en este navegador. Usa el respaldo JSON para conservarlos o abrirlos en otro dispositivo.</p>
+      <div id="projects" class="projects"></div>
+      <div id="recoveries"></div>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <form id="editor" hidden>
+      <div class="editor-bar panel">
+        <div class="editor-identity"><h2 id="editor-title">Ficha del proyecto</h2><p id="save-state" role="status"></p></div>
+        <div class="actions">
+          <button id="open-ai" class="secondary" type="button">Asistente IA</button>
+          <button id="save" type="submit">Guardar proyecto</button>
+          <button id="export" class="secondary" type="button">Descargar JSON</button>
+
+        </div>
+      </div>
+      <div class="workspace">
+        <aside class="workspace-sidebar">
+          <nav id="project-nav" class="panel" aria-label="Secciones del proyecto"></nav>
+          <section class="panel project-summary" aria-labelledby="summary-title">
+            <h3 id="summary-title">Resumen</h3>
+            <dl id="project-summary"></dl>
+            <button id="delete" class="danger" type="button" hidden>Eliminar proyecto</button>
+          </section>
+        </aside>
+        <div id="sections"></div>
+      </div>
+    </form>
+    <dialog id="assistant" aria-labelledby="assistant-title">
+      <div class="heading"><h2 id="assistant-title">Asistente de proyectos</h2><button id="close-ai" class="secondary" type="button">Cerrar</button></div>
+      <p id="ai-status" role="status"></p>
+      <form id="ai-login" hidden>
+        <label>Contraseña de App GRD <input id="ai-password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Ingresar</button>
+      </form>
+      <div id="ai-thread" role="log" aria-label="Conversación"></div>
+      <form id="ai-form" hidden>
+        <div class="actions">
+          <button class="secondary" type="button" data-prompt="Revisa la formulación de mi brecha con 4W + Impacto. Indica qué información me falta.">Revisar la brecha</button>
+          <button class="secondary" type="button" data-prompt="Ayúdame a formular un objetivo SMART con un indicador, meta y plazo.">Formular objetivo SMART</button>
+          <button class="secondary" type="button" data-prompt="Revisa cómo justifiqué el impacto y la factibilidad de las alternativas.">Revisar la matriz</button>
+          <button class="secondary" type="button" data-prompt="Ayúdame a ordenar las actividades e hitos de la carta Gantt.">Revisar la carta Gantt</button>
+        </div>
+        <label class="check"><input id="ai-include" type="checkbox"> Incluir el contenido de esta ficha como contexto</label>
+        <p class="muted">La consulta se envía a OpenAI. Si marcas la casilla, cada consulta incluye el contenido actual de la ficha. Los campos de patrocinador, líder y responsables se excluyen. Revisa los textos libres antes de enviarlos.</p>
+        <details id="ai-preview" hidden><summary>Ver lo que se compartirá de la ficha</summary><pre id="ai-preview-text" tabindex="0" role="region" aria-label="Contenido de la ficha que se compartirá"></pre></details>
+        <label>Tu consulta <textarea id="ai-question" rows="3" maxlength="2000" required></textarea></label>
+        <button id="ai-send" type="submit">Enviar consulta</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>
