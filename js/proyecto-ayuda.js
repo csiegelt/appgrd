@@ -1,23 +1,53 @@
-﻿const ProyectoAyuda = getProject => {
+const ProyectoAyuda = ({ getProject, getScope, getCase, saveCase, onReview, apply, focusStep, escape }) => {
   const $ = id => document.getElementById(id);
   const dialog = $('assistant');
   const status = $('ai-status');
   const login = $('ai-login');
+  const chat = $('ai-chat');
   const form = $('ai-form');
   const thread = $('ai-thread');
   const question = $('ai-question');
   const include = $('ai-include');
   const send = $('ai-send');
+  const password = $('ai-password');
+  const loginButton = login.querySelector('button');
   let model = '';
   let messages = [];
   let pending;
+  let connection;
+  let loginAttempt;
+  let mode = 'chat';
+  let waitingMessage = '';
+  const sharing = { chat: false, guide: false };
   const prompts = new Set([...form.querySelectorAll('[data-prompt]')].map(button => button.dataset.prompt));
+  const moveContext = slot => $(slot).append($('ai-context'));
+  const projectHasData = project => Object.keys(project.ficha).length ||
+    project.alternativas.some(row => Object.keys(row).length) || project.actividades.some(row => Object.keys(row).length);
+  const guide = ProyectoGuia({
+    getScope, getCase, saveCase, onReview, apply, focusStep, escape, moveContext, announce,
+    hasContext: () => include.checked && projectHasData(getProject()),
+    close: () => dialog.close(),
+    visible: () => dialog.open && mode === 'guide' && !$('ai-guide').hidden,
+    ask: ({ step, fields, caseText }) => consult({
+      generateProjectDraft: true, projectDraft: { step, fields },
+      messages: [{ role: 'user', content: caseText ? 'CASO Y ACLARACIONES (datos de referencia):\n' + caseText :
+        'Propón cómo completar esta etapa a partir del contenido compartido de la ficha.' }]
+    }, 'Preparando propuestas para «' + getScope(step).label + '»…')
+  });
+
+  function announce(message, focus = false) {
+    status.textContent = message;
+    if (focus && dialog.open) status.focus();
+  }
 
   function updatePreview() {
     const preview = $('ai-preview');
-    preview.hidden = !include.checked;
-    $('ai-preview-text').textContent = include.checked ? JSON.stringify(getProject(), null, 2) : '';
-    if (!include.checked) preview.open = false;
+    const project = include.checked || mode === 'guide' ? getProject() : null;
+    const available = mode !== 'guide' || projectHasData(project);
+    $('ai-context').hidden = !available;
+    preview.hidden = !available || !include.checked;
+    $('ai-preview-text').textContent = preview.hidden ? '' : JSON.stringify(project, null, 2);
+    if (preview.hidden) preview.open = false;
   }
 
   async function request(path, { body, signal, timeout = 15000 } = {}) {
@@ -35,15 +65,37 @@
     return data;
   }
 
+  function showMode() {
+    chat.hidden = !model || mode !== 'chat';
+    $('ai-guide').hidden = !model || mode !== 'guide';
+  }
+
   async function connect() {
-    status.textContent = 'Comprobando la conexión con la IA…';
-    const session = await request('session');
-    model = session.connected ? session.models?.[0]?.slug || '' : '';
-    login.hidden = !(session.configured && session.authRequired);
-    form.hidden = !model;
-    status.textContent = model ? '' : login.hidden
-      ? 'La conexión con OpenAI no está disponible. Puedes seguir usando la ficha y sus ejemplos.'
-      : 'Ingresa con la contraseña de App GRD para usar la IA.';
+    connection?.abort();
+    const controller = new AbortController();
+    connection = controller;
+    model = '';
+    showMode();
+    login.hidden = true;
+    announce('Comprobando la conexión con la IA…');
+    try {
+      const session = await request('session', { signal: controller.signal });
+      if (connection !== controller) return;
+      model = session.connected ? session.models?.[0]?.slug || '' : '';
+      login.hidden = !(session.configured && session.authRequired);
+      showMode();
+      announce(model ? '' : login.hidden
+        ? 'La IA no está disponible en este momento. Cierra el asistente para seguir llenando la ficha.'
+        : 'Ingresa con la contraseña de App GRD para usar la IA.');
+      if (!dialog.open) return;
+      if (!login.hidden) password.focus();
+      else if (model && mode === 'guide') guide.focus();
+      else if (model) question.focus();
+    } catch {
+      if (connection === controller) announce('No se pudo conectar con la IA. Cierra el asistente y ábrelo para reintentar.', true);
+    } finally {
+      if (connection === controller) connection = null;
+    }
   }
 
   function display(role, text) {
@@ -58,52 +110,125 @@
     return entry;
   }
 
-  async function open(prompt) {
-    if (prompt) question.value = prompt;
+  function openMode(nextMode, value) {
+    if (pending) {
+      if (!dialog.open) dialog.showModal();
+      announce(waitingMessage + ' Puedes volver a la ficha mientras termina.');
+      return;
+    }
+    mode = nextMode;
+    $('assistant-title').textContent = mode === 'guide' ? 'Llenar con IA' : 'Asistente de proyectos';
+    include.checked = sharing[mode];
+    $('ai-preview').open = false;
+    if (mode === 'guide') guide.open(value);
+    else {
+      moveContext('ai-chat-context');
+      if (value) question.value = value;
+    }
     updatePreview();
+    void connect();
     if (!dialog.open) dialog.showModal();
-    if (pending) return;
+    dialog.scrollTop = 0;
+  }
+
+  function setBusy(active) {
+    include.disabled = send.disabled = active;
+    guide.setBusy(active);
+  }
+
+  async function consult(payload, busyText) {
+    if (!model || pending) return null;
+    const referenced = PROYECTO_ASIGNATURA.lessons.map(({ title, text }) => ({ title, text }));
+    const project = include.checked ? JSON.stringify(getProject(), null, 2) : '';
+    if (project.length > 24000) {
+      announce('La ficha supera el límite para compartirla completa. Desmarca la casilla e incluye solo el fragmento que necesitas.', true);
+      return null;
+    }
+    const context = { name: PROYECTO_ASIGNATURA.name, source: PROYECTO_ASIGNATURA.source, lessons: referenced };
+    if (project) context.lessons.push({ title: 'Ficha proporcionada por la persona usuaria', text: project });
+    const controller = new AbortController();
+    pending = controller;
+    waitingMessage = busyText;
+    setBusy(true);
+    announce(busyText, mode === 'guide');
     try {
-      await connect();
-      if (dialog.open && model) question.focus();
-    } catch {
-      status.textContent = 'No se pudo consultar el estado de la IA. Cierra el asistente y vuelve a abrirlo.';
+      const data = await request('tutor', {
+        body: { model, context, web: false, ...payload },
+        signal: controller.signal, timeout: 225000
+      });
+      if (pending !== controller) return null;
+      announce('');
+      return data;
+    } catch (error) {
+      if (pending !== controller) return null;
+      announce(error.name === 'TimeoutError' ? 'La IA tardó demasiado. Puedes reintentar con el mismo texto.' :
+        error instanceof TypeError ? 'No se pudo conectar con la IA. Puedes volver a intentarlo.' : error.message, true);
+      if (error.status === 401) {
+        model = '';
+        showMode();
+        login.hidden = false;
+        if (dialog.open) password.focus();
+      }
+      return null;
+    } finally {
+      if (pending === controller) {
+        pending = null;
+        waitingMessage = '';
+        setBusy(false);
+      }
     }
   }
 
   function reset() {
     pending?.abort();
-    pending = null;
+    connection?.abort();
+    loginAttempt?.abort();
+    pending = connection = loginAttempt = null;
+    waitingMessage = '';
+    model = '';
+    mode = 'chat';
+    sharing.chat = sharing.guide = false;
     messages = [];
     thread.replaceChildren();
-    question.value = '';
+    password.value = question.value = '';
+    loginButton.disabled = false;
     include.checked = false;
     updatePreview();
-    include.disabled = send.disabled = false;
+    guide.reset();
+    setBusy(false);
+    login.hidden = true;
+    showMode();
     if (dialog.open) dialog.close();
   }
 
   $('close-ai').addEventListener('click', () => dialog.close());
   include.addEventListener('change', () => {
+    sharing[mode] = include.checked;
     updatePreview();
-    messages = [];
-    thread.replaceChildren();
+    if (mode === 'chat') {
+      messages = [];
+      thread.replaceChildren();
+    }
   });
 
   login.addEventListener('submit', async event => {
     event.preventDefault();
-    const password = $('ai-password');
-    const button = login.querySelector('button');
-    button.disabled = true;
+    if (loginAttempt) return;
+    const controller = new AbortController();
+    loginAttempt = controller;
+    loginButton.disabled = true;
     try {
-      await request('login', { body: { password: password.value } });
+      await request('login', { body: { password: password.value }, signal: controller.signal });
+      if (loginAttempt !== controller) return;
       password.value = '';
       await connect();
-      if (model) question.focus();
     } catch (error) {
-      status.textContent = error.message;
+      if (loginAttempt === controller) announce(error.message, true);
     } finally {
-      button.disabled = false;
+      if (loginAttempt === controller) {
+        loginAttempt = null;
+        loginButton.disabled = false;
+      }
     }
   });
 
@@ -119,55 +244,30 @@
     const content = question.value.trim();
     if (!model || !content || pending) return;
     if (!include.checked && prompts.has(content)) {
-      status.textContent = 'Para revisar tu ficha, marca la casilla de contexto. También puedes escribir una pregunta general.';
+      announce('Para revisar tu ficha, marca la casilla de contexto. También puedes escribir una pregunta general.');
       include.focus();
       return;
     }
-    const method = PROYECTO_ASIGNATURA.lessons.map(({ title, text }) => ({ title, text }));
-    const project = include.checked ? JSON.stringify(getProject(), null, 2) : '';
-    if (project.length > 24000) {
-      status.textContent = 'La ficha supera el límite para compartirla completa. Desmarca la casilla e incluye solo el fragmento que quieres revisar.';
-      return;
-    }
-    const context = { name: PROYECTO_ASIGNATURA.name, source: PROYECTO_ASIGNATURA.source, lessons: method };
-    if (project) context.lessons.push({ title: 'Ficha proporcionada por la persona usuaria', text: project });
-    const controller = new AbortController();
-    pending = controller;
-    send.disabled = include.disabled = true;
-    status.textContent = 'Consultando a la IA…';
     const entry = display('user', content);
     const outgoing = {
       role: 'user',
       content: 'Actúa como guía de la ficha de proyectos. Responde en español, en texto breve y con pasos concretos. Distingue sugerencias de hechos y pide los datos que falten. Consulta: ' + content
     };
-    try {
-      const data = await request('tutor', {
-        body: { model, context, messages: [...messages.slice(-6), outgoing], web: false },
-        signal: controller.signal, timeout: 225000
-      });
-      if (pending !== controller) return;
-      if (typeof data.text !== 'string' || !data.text.trim()) throw Error('La IA devolvió una respuesta vacía.');
-      messages.push(outgoing, { role: 'assistant', content: data.text.slice(0, 6000) });
-      messages = messages.slice(-6);
-      display('assistant', data.text);
-      if (question.value.trim() === content) question.value = '';
-      status.textContent = '';
-    } catch (error) {
-      if (pending !== controller) return;
+    const data = await consult({ messages: [...messages.slice(-6), outgoing] }, 'Consultando a la IA…');
+    if (!data) {
       entry.remove();
-      status.textContent = error.name === 'TimeoutError' ? 'La IA tardó demasiado. Puedes volver a enviar la consulta.' : error.message;
-      if (error.status === 401) {
-        form.hidden = true;
-        login.hidden = false;
-        model = '';
-      }
-    } finally {
-      if (pending === controller) {
-        pending = null;
-        send.disabled = include.disabled = false;
-      }
+      return;
     }
+    if (typeof data.text !== 'string' || !data.text.trim()) {
+      entry.remove();
+      announce('La IA devolvió una respuesta vacía. Puedes volver a intentarlo.', true);
+      return;
+    }
+    messages = [...messages, outgoing, { role: 'assistant', content: data.text.slice(0, 6000) }].slice(-6);
+    display('assistant', data.text);
+    if (question.value.trim() === content) question.value = '';
   });
 
-  return { open, reset };
+  return { open: prompt => openMode('chat', prompt), openGuide: step => openMode('guide', step),
+    hasReviewEdits: guide.hasEdits, reset };
 };

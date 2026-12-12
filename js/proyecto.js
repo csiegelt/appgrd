@@ -5,51 +5,11 @@
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-  const sections = [
-    ['Brecha y contexto', [
-      ['name', 'Nombre del proyecto', 'text'], ['what', 'Qué ocurre'], ['who', 'A quién afecta'],
-      ['where', 'Dónde ocurre'], ['when', 'Cuándo ocurre'], ['impact', 'Consecuencias y costo de no actuar'],
-      ['baseline', 'Línea base y unidad', 'text'], ['standard', 'Estándar esperado y unidad', 'text'],
-      ['source', 'Fuente y período de la medición'], ['hypothesis', 'Hipótesis y evidencia pendiente']
-    ]],
-    ['Diagnóstico y evidencia', [
-      ['process', 'Proceso actual · entradas, actividades, roles y salidas'],
-      ['bottlenecks', 'Demoras, retrabajos y puntos de quiebre'],
-      ['collection', 'Plan de datos · variable, fuente, responsable y fecha'],
-      ['qualitative', 'Plan cualitativo · pregunta, técnica y participantes'],
-      ['findings', 'Hallazgos · observación, interpretación y contraste de fuentes']
-    ]],
-    ['Acta y Project Canvas', [
-      ['objective', 'Propósito y objetivo SMART'], ['scope', 'Alcance · incluido y excluido'],
-      ['sponsor', 'Patrocinador', 'text'], ['leader', 'Líder y dedicación', 'text'],
-      ['stakeholders', 'Partes interesadas'], ['resources', 'Equipo, capacidades y recursos'],
-      ['investment', 'Inversión y costos'], ['benefit', 'Beneficios, indicadores y meta'],
-      ['deliverables', 'Entregables e hitos'], ['risks', 'Riesgos y adopción']
-    ]]
-  ];
-  const steps = [
-    ['brecha', 'Brecha y contexto'], ['evidencia', 'Diagnóstico y evidencia'],
-    ['prioridad', 'Priorización'], ['acta', 'Acta y Canvas'], ['cronograma', 'Cronograma']
-  ];
+  const { steps, impactFields, feasibilityFields, rowFields, dateNumber, fieldLimit, caseLimit, nameKey, proposalSpec } = ProyectoFicha;
   const descriptions = {
     brecha: 'Define qué ocurre, a quién afecta y cómo se comprueba la brecha.',
     evidencia: 'Describe el proceso actual y qué datos necesitas para validar tus hipótesis.',
     acta: 'Acuerda la meta, el alcance, el equipo y los recursos para ejecutar el proyecto.'
-  };
-  const sectionSteps = ['brecha', 'evidencia', 'acta'];
-  const impactFields = [
-    ['quality', 'Calidad y seguridad'], ['experience', 'Experiencia de las personas'],
-    ['operations', 'Operación y flujo'], ['economic', 'Efecto económico']
-  ];
-  const feasibilityFields = [
-    ['technical', 'Capacidad técnica'], ['time', 'Tiempo disponible'], ['organization', 'Apoyo organizacional'],
-    ['budget', 'Viabilidad de la inversión'], ['data', 'Acceso a datos']
-  ];
-  const rowFields = {
-    alternatives: [['name', 'Alternativa', 'text'], ...impactFields.map(([k, l]) => [k, l, 'score']),
-      ...feasibilityFields.map(([k, l]) => [k, l, 'score']), ['reason', 'Evidencia y justificación']],
-    tasks: [['name', 'Actividad o hito', 'text'], ['owner', 'Responsable', 'text'],
-      ['start', 'Inicio', 'date'], ['end', 'Término', 'date'], ['progress', 'Avance (%)', 'percent']]
   };
   const form = $('editor');
   form.noValidate = true;
@@ -59,7 +19,7 @@
     ...PROYECTO_EJEMPLO.tasks[0],
     name: PROYECTO_EJEMPLO.name
   };
-  const assistant = ProyectoAyuda(() => {
+  function getProjectContext() {
     const describe = (fields, data) => Object.fromEntries(fields
       .filter(([key]) => !['sponsor', 'leader', 'owner'].includes(key) && data[key]?.trim())
       .map(([key, label]) => [label, data[key]]));
@@ -68,19 +28,23 @@
       alternativas: draft.alternatives.map(row => describe(rowFields.alternatives, row)),
       actividades: draft.tasks.map(row => describe(rowFields.tasks, row))
     };
-  });
+  }
+  const assistant = ProyectoAyuda({ getProject: getProjectContext, getScope: guideScope, apply: applyProposals,
+    getCase: () => draft.guideCase ?? '', saveCase: saveGuideCase, onReview: showReviewState,
+    focusStep: showApplied, escape: esc });
   const day = 86400000;
   let draft;
   let saved;
   let dirty = false;
-  let activeStep = steps[0][0];
+  let activeStep = steps[0].id;
   let recoveryKey;
   let recoveryTimer;
+  let saveHint = '';
 
   function fieldsFrom(data, fields, allowDraft) {
     return Object.fromEntries(fields.map(([name, , type]) => {
       const value = data?.[name];
-      const limit = type === 'text' ? 200 : 12000;
+      const limit = fieldLimit(type);
       if (typeof value !== 'string' || value.length > limit) throw Error('El archivo contiene un campo inválido.');
       if (!allowDraft && value && ((type === 'score' && !/^[1-5]$/.test(value)) ||
         (type === 'percent' && !/^(?:[0-9]|[1-9][0-9]|100)$/.test(value)) ||
@@ -89,11 +53,15 @@
     }));
   }
 
-  const projectFields = sections.flatMap(([, fields]) => fields);
+  const projectFields = steps.flatMap(step => step.fields || []);
   const empty = fields => Object.fromEntries(fields.map(([name]) => [name, '']));
 
   function parseProject(data, allowDraft = false) {
     const project = fieldsFrom(data, projectFields, allowDraft);
+    if (data.guideCase !== undefined) {
+      if (typeof data.guideCase !== 'string' || data.guideCase.length > caseLimit) throw Error('El respaldo contiene un caso inválido.');
+      if (data.guideCase) project.guideCase = data.guideCase;
+    }
     for (const [group, fields] of Object.entries(rowFields)) {
       if (!Array.isArray(data[group])) throw Error('Faltan las listas del proyecto.');
       project[group] = data[group].map(row => fieldsFrom(row, fields, allowDraft));
@@ -129,9 +97,10 @@
 
   function showList() {
     try {
-      $('projects').innerHTML = read().map(project =>
+      const list = read().map(project =>
         `<button type="button" class="project-link" data-open="${esc(project.id)}">${esc(project.name)}</button>`
       ).join('') || '<p>Aún no tienes proyectos guardados.</p>';
+      if ($('projects').innerHTML !== list) $('projects').innerHTML = list;
       showRecoveries();
     } catch {
       $('projects').textContent = 'No se pudieron leer los proyectos guardados.';
@@ -156,17 +125,44 @@
 
   function storeRecovery() {
     clearTimeout(recoveryTimer);
-    if (!dirty || !recoveryKey) return;
+    if (!dirty) return true;
+    if (!recoveryKey) return false;
     try {
       localStorage.setItem(recoveryKey, JSON.stringify({ draft, saved, activeStep, updated: Date.now() }));
+      return true;
     } catch {
-      $('save-state').textContent = 'Cambios sin guardar · borrador local no disponible';
+      setSaveState('Cambios sin guardar · almacenamiento no disponible');
+      return false;
     }
   }
 
-  function queueRecovery() {
+  function queueAutosave() {
     clearTimeout(recoveryTimer);
-    recoveryTimer = setTimeout(storeRecovery, 500);
+    recoveryTimer = setTimeout(flushChanges, 500);
+  }
+
+  function flushChanges() {
+    if (!dirty) return true;
+    if (!draft.name.trim()) {
+      const stored = storeRecovery();
+      if (stored) setSaveState('Borrador guardado · agrega un nombre para guardar la ficha');
+      return stored;
+    }
+    if (invalidInput()) {
+      const stored = storeRecovery();
+      if (stored) setSaveState('Borrador guardado · revisa los campos con valores inválidos');
+      return stored;
+    }
+    try {
+      saveProject();
+      return true;
+    } catch (error) {
+      const stored = storeRecovery();
+      if (stored) setSaveState(error.code === 'PROJECT_CONFLICT'
+        ? 'Borrador guardado · el proyecto cambió en otra pestaña'
+        : 'Borrador guardado · revisa los datos o el espacio disponible');
+      return stored;
+    }
   }
 
   function clearRecovery() {
@@ -177,11 +173,12 @@
   }
 
   function canLeave() {
-    return !dirty || confirm('Hay cambios sin guardar. ¿Descartar los cambios?');
+    const stored = flushChanges();
+    return (stored && !assistant.hasReviewEdits()) || confirm('Hay cambios sin guardar. ¿Salir de esta ficha?');
   }
 
   function open(project, template, recovery = null) {
-    clearRecovery();
+    clearTimeout(recoveryTimer);
     assistant.reset();
     recoveryKey = draftPrefix + newId();
     saved = project;
@@ -190,14 +187,16 @@
       id: newId()
     };
     if (recovery) draft = recovery.draft;
-    activeStep = steps.some(([id]) => id === recovery?.activeStep) ? recovery.activeStep : steps[0][0];
-    dirty = Boolean(template || recovery);
+    activeStep = steps.some(({ id }) => id === recovery?.activeStep) ? recovery.activeStep : steps[0].id;
+    dirty = Boolean(recovery || (template && template !== PROYECTO_EJEMPLO));
+    saveHint = '';
     form.hidden = false;
     $('delete').hidden = !saved;
     render();
-    const focus = activeStep === 'brecha' ? form.querySelector('[data-field="name"]') : $('title-' + activeStep);
+    const focus = activeStep === 'brecha' && (project || template)
+      ? form.querySelector('[data-field="name"]') : $('title-' + activeStep);
     focus.focus({ preventScroll: true });
-    if (dirty) queueRecovery();
+    if (dirty) queueAutosave();
     showList();
     form.scrollIntoView({ block: 'start' });
   }
@@ -242,17 +241,23 @@
       </fieldset></details>`;
   }
 
+  const guideButton = id => `<button type="button" class="secondary guide-trigger" data-guide="${id}">Llenar con IA</button>`;
+  const guideFeedback = id => `<p class="guide-feedback" id="guide-feedback-${id}" role="status"></p>`;
+
   function render() {
-    $('project-nav').innerHTML = steps.map(([id, label]) =>
+    $('project-nav').innerHTML = steps.map(({ id, label }) =>
       `<button type="button" class="step" data-step="${id}" aria-controls="step-${id}">${label}</button>`).join('');
-    $('sections').innerHTML = `${sections.map(([title, fields], index) =>
-      `<section class="panel project-step" id="step-${sectionSteps[index]}" aria-labelledby="title-${sectionSteps[index]}"><h3 tabindex="-1" id="title-${sectionSteps[index]}">${title}</h3><p class="muted">${descriptions[sectionSteps[index]]}</p><div class="fields">${fields.map(spec => field(spec, draft)).join('')}</div></section>`).join('')}
-      <section class="panel project-step" id="step-prioridad" aria-labelledby="title-prioridad"><div class="heading"><h3 tabindex="-1" id="title-prioridad">Matriz de impacto y esfuerzo</h3><button type="button" class="secondary" data-add="alternatives">Agregar alternativa</button></div>
+    $('sections').innerHTML = `${steps.filter(step => step.fields).map(({ id, label, fields }) =>
+      `<section class="panel project-step" id="step-${id}" aria-labelledby="title-${id}">
+      <div class="heading"><h3 tabindex="-1" id="title-${id}">${label}</h3>${guideButton(id)}</div>
+      <p class="muted"${id === 'brecha' ? ' id="brecha-description"' : ''}>${descriptions[id]}</p>
+      ${guideFeedback(id)}<div class="fields">${fields.map(spec => field(spec, draft)).join('')}</div></section>`).join('')}
+      <section class="panel project-step" id="step-prioridad" aria-labelledby="title-prioridad"><div class="heading"><h3 tabindex="-1" id="title-prioridad">Matriz de impacto y esfuerzo</h3><div class="actions">${guideButton('prioridad')}<button type="button" class="secondary" data-add="alternatives">Agregar alternativa</button></div></div>
       <p class="muted">Puntúa cada criterio de 1 (bajo) a 5 (alto). Cada eje usa el promedio de sus criterios. Esfuerzo = 6 − factibilidad. El punto de corte es 3. Agrega la evidencia que respalda cada evaluación.</p>
-      <div id="matrix"></div><div id="alternatives-rows">${rows('alternatives')}</div></section>
-      <section class="panel project-step" id="step-cronograma" aria-labelledby="title-cronograma"><div class="heading"><h3 tabindex="-1" id="title-cronograma">Carta Gantt</h3><button type="button" class="secondary" data-add="tasks">Agregar actividad</button></div>
+      ${guideFeedback('prioridad')}<div id="matrix"></div><div id="alternatives-rows">${rows('alternatives')}</div></section>
+      <section class="panel project-step" id="step-cronograma" aria-labelledby="title-cronograma"><div class="heading"><h3 tabindex="-1" id="title-cronograma">Carta Gantt</h3><div class="actions">${guideButton('cronograma')}<button type="button" class="secondary" data-add="tasks">Agregar actividad</button></div></div>
       <p class="muted">Para un hito, usa la misma fecha de inicio y término.</p>
-      <div id="gantt"></div><div id="tasks-rows">${rows('tasks')}</div></section>
+      ${guideFeedback('cronograma')}<div id="gantt"></div><div id="tasks-rows">${rows('tasks')}</div></section>
       <div id="step-footer" class="step-footer"></div>
       <p id="footer-status"></p>
       <details class="panel"><summary>Apuntes de referencia</summary><ul>
@@ -268,30 +273,117 @@
 
   function showStep(id, focus = false) {
     activeStep = id;
-    for (const [key] of steps) {
+    for (const { id: key } of steps) {
       const current = key === id;
       $('step-' + key).hidden = !current;
       const button = form.querySelector(`[data-step="${key}"]`);
       if (current) button.setAttribute('aria-current', 'step');
       else button.removeAttribute('aria-current');
     }
-    const index = steps.findIndex(([key]) => key === id);
+    const index = steps.findIndex(step => step.id === id);
     const previous = steps[index - 1];
     const next = steps[index + 1];
-    $('step-footer').innerHTML = `${previous ? `<button class="secondary" type="button" data-step="${previous[0]}">← ${previous[1]}</button>` : ''}
-      ${next ? `<button class="secondary" type="button" data-step="${next[0]}">${next[1]} →</button>` : '<button type="submit">Guardar proyecto</button>'}`;
+    $('step-footer').innerHTML = `${previous ? `<button class="secondary" type="button" data-step="${previous.id}">← ${previous.label}</button>` : ''}
+      ${next ? `<button class="secondary" type="button" data-step="${next.id}">${next.label} →</button>` : '<button type="submit">Guardar proyecto</button>'}`;
     if (focus) $('title-' + id).focus();
-    if (dirty) queueRecovery();
+    if (dirty) queueAutosave();
   }
 
   function updateEditor() {
     $('editor-title').textContent = draft.name.trim() || 'Nuevo proyecto';
-    const state = dirty ? 'Cambios sin guardar' : saved ? 'Guardado en este navegador' : 'Aún sin guardar';
-    if ($('save-state').textContent !== state) $('save-state').textContent = state;
-    $('save-state').classList.toggle('unsaved', dirty);
+    renderSaveState();
     const filled = projectFields.filter(([key]) => draft[key].trim()).length;
+    $('brecha-description').textContent = filled ? descriptions.brecha :
+      'Describe tu caso para recibir propuestas o completa los campos directamente.';
+    $('save').classList.toggle('secondary', !draft.name.trim());
     $('project-summary').innerHTML = `<div><dt>Campos de la ficha</dt><dd>${filled} de ${projectFields.length}</dd></div>
       <div><dt>Alternativas</dt><dd>${draft.alternatives.length}</dd></div><div><dt>Actividades</dt><dd>${draft.tasks.length}</dd></div>`;
+  }
+
+  function renderSaveState() {
+    const state = dirty ? saveHint || 'Guardando…' : saved ? 'Guardado en este navegador' : 'Autoguardado activo';
+    if ($('save-state').textContent !== state) $('save-state').textContent = state;
+    $('save-state').classList.toggle('unsaved', dirty && !saveHint.startsWith('Borrador guardado'));
+  }
+
+  function setSaveState(hint) {
+    saveHint = hint;
+    renderSaveState();
+  }
+
+  function markDirty() {
+    dirty = true;
+    saveHint = '';
+    updateEditor();
+    queueAutosave();
+  }
+
+  function guideScope(id) {
+    const step = steps.find(item => item.id === id);
+    const fields = (step.fields || []).filter(([key]) => !draft[key].trim()).map(([key]) => key);
+    const existing = Object.fromEntries((step.fields || []).filter(([key]) => draft[key].trim()).map(([key]) => [key, draft[key]]));
+    return { ...step, fields, existing, spec: proposalSpec(id, fields) };
+  }
+
+  function saveGuideCase(text) {
+    if ((draft.guideCase ?? '') === text) return;
+    draft.guideCase = text;
+    markDirty();
+  }
+
+  function showReviewState(id, ready, background = false) {
+    const button = form.querySelector(`[data-guide="${id}"]`);
+    button.textContent = ready ? 'Continuar con IA' : 'Llenar con IA';
+    if (background) {
+      const label = steps.find(step => step.id === id).label;
+      $('guide-feedback-' + id).textContent = 'La propuesta de esta etapa está lista. Pulsa «Continuar con IA» para revisarla.';
+      if (activeStep !== id) report(`Propuesta de «${label}» lista. Vuelve a esa etapa para revisarla.`);
+    }
+  }
+
+  function applyProposals(id, proposals) {
+    const scope = guideScope(id);
+    const applied = [];
+    const skipped = [];
+    if (scope.group) {
+      const group = scope.group;
+      const names = new Set(draft[group].map(row => nameKey(row.name)));
+      for (const [index, proposal] of proposals.entries()) {
+        const name = nameKey(proposal.name);
+        if (names.has(name)) {
+          skipped.push(proposal.name);
+          continue;
+        }
+        const row = { ...empty(rowFields[group]), ...proposal };
+        draft[group].push(row);
+        $(group + '-rows').insertAdjacentHTML('beforeend', rowMarkup(group, row, draft[group].length - 1, applied.length === 0));
+        names.add(name);
+        applied.push(index);
+      }
+    } else {
+      for (const [index, { field: key, value }] of proposals.entries()) {
+        if (!scope.fields.includes(key)) {
+          skipped.push(projectFields.find(([name]) => name === key)[1]);
+          continue;
+        }
+        draft[key] = value;
+        form.querySelector(`[data-field="${key}"][data-group=""]`).value = value;
+        applied.push(index);
+      }
+    }
+    if (applied.length) {
+      markDirty();
+      charts();
+    }
+    return { applied, skipped };
+  }
+
+  function showApplied(id, count, skipped, question) {
+    const subject = id === 'cronograma' ? 'al cronograma' : id === 'prioridad' ? 'a la matriz' : 'a la ficha';
+    showStep(id, true);
+    $('guide-feedback-' + id).textContent = `Aplicaste ${count} ${count === 1 ? 'propuesta' : 'propuestas'} ${subject}. ${skipped.length
+      ? 'Ya tienen contenido: ' + skipped.join(', ') + '. ' : ''}${question
+      ? 'Dato por confirmar. ' + question : 'Puedes ajustar los datos en la ficha.'}`;
   }
 
   function mean(row, criteria) {
@@ -334,12 +426,6 @@
       <div class="table-scroll" role="region" aria-label="Tabla de prioridades" tabindex="0"><table><thead><tr><th>Alternativa</th><th>Impacto</th><th>Esfuerzo</th><th>Prioridad</th></tr></thead>
       <tbody>${evaluated.map(item => `<tr><td>${item.number}. ${esc(item.name)}</td><td>${number(item.impact)}</td><td>${number(item.effort)}</td><td>${quadrant(item.impact, item.effort)}</td></tr>`).join('')}</tbody></table></div>
       ${evaluated.length < draft.alternatives.length ? '<p>Hay alternativas con evaluación pendiente.</p>' : ''}`;
-  }
-
-  function dateNumber(value) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return NaN;
-    const parsed = Date.parse(value + 'T00:00:00Z');
-    return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value ? parsed : NaN;
   }
 
   const dateLabel = new Intl.DateTimeFormat('es-CL', { dateStyle: 'medium', timeZone: 'UTC' });
@@ -395,20 +481,22 @@
       const kind = group === 'tasks' ? 'Actividad' : 'Alternativa';
       event.target.closest('.project-row').querySelector('summary').textContent = row.name || kind + ' ' + (Number(index) + 1);
     }
-    dirty = true;
-    updateEditor();
-    queueRecovery();
+    markDirty();
     if (group) charts();
   });
 
   form.addEventListener('click', event => {
-    const { add, remove, index, help, step } = event.target.dataset;
+    const { add, remove, index, help, step, guide } = event.target.dataset;
     if (step) {
       showStep(step, true);
       return;
     }
     if (help) {
       assistant.open('¿Qué debería escribir en «' + help + '»? Dame un ejemplo y una sugerencia breve.');
+      return;
+    }
+    if (guide) {
+      assistant.openGuide(guide);
       return;
     }
     if (add) {
@@ -424,26 +512,45 @@
       $(remove + '-rows').innerHTML = draft[remove].map((item, i) => rowMarkup(remove, item, i, openRows[i])).join('');
       form.querySelector(`[data-add="${remove}"]`).focus();
     } else return;
-    dirty = true;
-    updateEditor();
-    queueRecovery();
+    markDirty();
     charts();
   });
 
   function assertCurrent(current) {
     if (saved ? JSON.stringify(current) !== JSON.stringify(saved) : Boolean(current)) {
-      throw Error('Este proyecto cambió en otra pestaña. Descarga tus cambios en JSON y vuelve a abrir el proyecto.');
+      throw Object.assign(Error('Este proyecto cambió en otra pestaña. Descarga tus cambios en JSON y vuelve a abrir el proyecto.'),
+        { code: 'PROJECT_CONFLICT' });
     }
   }
 
+  const invalidInput = () => [...form.querySelectorAll('input')].find(input => !input.validity.valid);
+
   function validateInputs() {
-    const invalid = [...form.querySelectorAll('input')].find(input => !input.validity.valid);
+    const invalid = invalidInput();
     if (!invalid) return true;
     showStep(invalid.closest('.project-step').id.slice(5));
     const row = invalid.closest('.project-row');
     if (row) row.open = true;
     invalid.reportValidity();
     return false;
+  }
+
+  function saveProject() {
+    const project = { ...parseProject(draft), id: draft.id, name: draft.name.trim() };
+    const projects = read();
+    const index = projects.findIndex(item => item.id === project.id);
+    assertCurrent(projects[index]);
+    if (index === -1) projects.push(project);
+    else projects[index] = project;
+    write(projects);
+    saved = project;
+    dirty = false;
+    saveHint = '';
+    clearRecovery();
+    recoveryKey = draftPrefix + newId();
+    $('delete').hidden = false;
+    updateEditor();
+    showList();
   }
 
   form.addEventListener('submit', event => {
@@ -457,22 +564,7 @@
     }
     if (!validateInputs()) return;
     try {
-      const project = { ...parseProject(draft), id: draft.id, name: draft.name.trim() };
-      const projects = read();
-      const index = projects.findIndex(item => item.id === project.id);
-      assertCurrent(projects[index]);
-      if (index === -1) projects.push(project);
-      else projects[index] = project;
-      write(projects);
-      saved = project;
-      draft.name = project.name;
-      form.querySelector('[data-field="name"]').value = project.name;
-      dirty = false;
-      clearRecovery();
-      recoveryKey = draftPrefix + newId();
-      $('delete').hidden = false;
-      updateEditor();
-      showList();
+      saveProject();
       report(draft.tasks.some(task => dateNumber(task.start) > dateNumber(task.end))
         ? 'Proyecto guardado. Revisa las fechas en Cronograma.' : 'Proyecto guardado.');
     } catch (error) {
@@ -489,7 +581,7 @@
   $('example').addEventListener('click', () => {
     if (!canLeave()) return;
     open(undefined, PROYECTO_EJEMPLO);
-    report('Ejemplo ficticio cargado. Puedes editarlo o guardarlo como un proyecto nuevo.');
+    report('Ejemplo ficticio cargado. Al editarlo, se guarda una copia en este navegador.');
   });
 
   $('open-ai').addEventListener('click', () => assistant.open());
@@ -551,13 +643,8 @@
       if (data.version !== 1) throw Error('Versión de respaldo incompatible.');
       const project = parseProject(data.project);
       if (!canLeave()) return;
-      open();
-      Object.assign(draft, project);
-      dirty = true;
-      queueRecovery();
-      render();
-      form.querySelector('[data-field="name"]').focus();
-      report('Respaldo abierto. Guarda la ficha para añadirla como un proyecto nuevo.');
+      open(undefined, project);
+      report('Respaldo abierto. La ficha se guarda como un proyecto nuevo cuando tiene nombre.');
     } catch (error) {
       report(error instanceof SyntaxError ? 'El archivo no contiene JSON válido.' : error.message, true);
     }
@@ -579,7 +666,7 @@
       storeRecovery();
       if (localStorage.getItem(recoveryKey)) localStorage.removeItem(recover);
       showList();
-      report('Borrador recuperado. Puedes seguir editándolo o guardar el proyecto.');
+      report('Borrador recuperado. Puedes seguir editándolo.');
     } catch (error) {
       report(error, true);
     }
@@ -589,12 +676,11 @@
     if (event.key === key || event.key === null || event.key.startsWith(draftPrefix)) showList();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') storeRecovery();
+    if (document.visibilityState === 'hidden') flushChanges();
   });
-  window.addEventListener('pagehide', storeRecovery);
+  window.addEventListener('pagehide', flushChanges);
   window.addEventListener('beforeunload', event => {
-    if (!dirty) return;
-    storeRecovery();
+    if (flushChanges() && !assistant.hasReviewEdits()) return;
     event.preventDefault();
     event.returnValue = '';
   });

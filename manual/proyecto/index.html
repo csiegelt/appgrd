@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="../../css/proyecto.css">
   <script defer src="../../js/proyecto-contenido.js"></script>
   <script defer src="../../js/proyecto-ejemplo.js"></script>
+  <script defer src="../../js/proyecto-ficha.js"></script>
+  <script defer src="../../js/proyecto-guia.js"></script>
   <script defer src="../../js/proyecto-ayuda.js"></script>
   <script defer src="../../js/proyecto.js"></script>
 </head>
@@ -24,7 +26,7 @@
           <input id="file" type="file" accept=".json,application/json" hidden>
         </div>
       </div>
-      <p class="muted">Los datos se guardan en este navegador. Usa el respaldo JSON para conservarlos o abrirlos en otro dispositivo.</p>
+      <p class="muted">Los cambios se guardan automáticamente en este navegador. Usa el respaldo JSON para abrir un proyecto en otro dispositivo.</p>
       <div id="projects" class="projects"></div>
       <div id="recoveries"></div>
     </section>
@@ -33,7 +35,7 @@
       <div class="editor-bar panel">
         <div class="editor-identity"><h2 id="editor-title">Ficha del proyecto</h2><p id="save-state" role="status"></p></div>
         <div class="actions">
-          <button id="open-ai" class="secondary" type="button">Asistente IA</button>
+          <button id="open-ai" class="secondary" type="button">Consultar a la IA</button>
           <button id="save" type="submit">Guardar proyecto</button>
           <button id="export" class="secondary" type="button">Descargar JSON</button>
 
@@ -53,25 +55,69 @@
     </form>
     <dialog id="assistant" aria-labelledby="assistant-title">
       <div class="heading"><h2 id="assistant-title">Asistente de proyectos</h2><button id="close-ai" class="secondary" type="button">Cerrar</button></div>
-      <p id="ai-status" role="status"></p>
+      <p id="ai-status" role="status" tabindex="-1"></p>
       <form id="ai-login" hidden>
         <label>Contraseña de App GRD <input id="ai-password" type="password" autocomplete="current-password" required></label>
         <button type="submit">Ingresar</button>
       </form>
-      <div id="ai-thread" role="log" aria-label="Conversación"></div>
-      <form id="ai-form" hidden>
-        <div class="actions">
-          <button class="secondary" type="button" data-prompt="Revisa la formulación de mi brecha con 4W + Impacto. Indica qué información me falta.">Revisar la brecha</button>
-          <button class="secondary" type="button" data-prompt="Ayúdame a formular un objetivo SMART con un indicador, meta y plazo.">Formular objetivo SMART</button>
-          <button class="secondary" type="button" data-prompt="Revisa cómo justifiqué el impacto y la factibilidad de las alternativas.">Revisar la matriz</button>
-          <button class="secondary" type="button" data-prompt="Ayúdame a ordenar las actividades e hitos de la carta Gantt.">Revisar la carta Gantt</button>
-        </div>
-        <label class="check"><input id="ai-include" type="checkbox"> Incluir el contenido de esta ficha como contexto</label>
-        <p class="muted">La consulta se envía a OpenAI. Si marcas la casilla, cada consulta incluye el contenido actual de la ficha. Los campos de patrocinador, líder y responsables se excluyen. Revisa los textos libres antes de enviarlos.</p>
-        <details id="ai-preview" hidden><summary>Ver lo que se compartirá de la ficha</summary><pre id="ai-preview-text" tabindex="0" role="region" aria-label="Contenido de la ficha que se compartirá"></pre></details>
-        <label>Tu consulta <textarea id="ai-question" rows="3" maxlength="2000" required></textarea></label>
-        <button id="ai-send" type="submit">Enviar consulta</button>
-      </form>
+      <div id="ai-chat" hidden>
+        <div id="ai-thread" role="log" aria-label="Conversación" tabindex="0"></div>
+        <form id="ai-form">
+          <div class="actions">
+            <button class="secondary" type="button" data-prompt="Revisa la formulación de mi brecha con 4W + Impacto. Indica qué información me falta.">Revisar la brecha</button>
+            <button class="secondary" type="button" data-prompt="Ayúdame a formular un objetivo SMART con un indicador, meta y plazo.">Formular objetivo SMART</button>
+            <button class="secondary" type="button" data-prompt="Revisa cómo justifiqué el impacto y la factibilidad de las alternativas.">Revisar la matriz</button>
+            <button class="secondary" type="button" data-prompt="Ayúdame a ordenar las actividades e hitos de la carta Gantt.">Revisar la carta Gantt</button>
+          </div>
+          <div id="ai-chat-context">
+            <div id="ai-context">
+              <label class="check"><input id="ai-include" type="checkbox"> Incluir el contenido de esta ficha como contexto</label>
+              <p class="muted">Al marcarla, compartes la ficha actual en cada consulta. Los campos de patrocinador, líder y responsables se excluyen. Revisa los textos libres antes de enviarlos.</p>
+              <details id="ai-preview" hidden><summary>Ver lo que se compartirá de la ficha</summary><pre id="ai-preview-text" tabindex="0" role="region" aria-label="Contenido de la ficha que se compartirá"></pre></details>
+            </div>
+          </div>
+          <label>Tu consulta <textarea id="ai-question" rows="3" maxlength="2000" aria-describedby="ai-chat-note" required></textarea></label>
+          <p class="muted" id="ai-chat-note">La consulta se envía a OpenAI.</p>
+          <button id="ai-send" type="submit">Enviar consulta</button>
+        </form>
+      </div>
+      <div id="ai-guide" hidden>
+        <p id="guide-step" class="guide-step"></p>
+        <p id="guide-full" hidden>Esta etapa ya está completa. Puedes seguir editándola en la ficha o pasar a la siguiente etapa.</p>
+        <form id="guide-case-form">
+          <label for="guide-case">Describe tu caso</label>
+          <p class="muted" id="guide-case-hint"></p>
+          <textarea id="guide-case" rows="5" maxlength="4000" aria-describedby="guide-case-hint guide-case-privacy"></textarea>
+          <p class="muted" id="guide-case-privacy">El caso se guarda en este navegador y se envía a OpenAI al pedir propuestas. Omite datos personales o sensibles.</p>
+          <div id="guide-case-context"></div>
+          <div class="actions">
+            <button id="guide-generate" type="submit">Proponer llenado</button>
+            <button id="guide-example" class="secondary" type="button">Usar un caso de ejemplo</button>
+            <button id="guide-return" class="secondary" type="button" hidden>Volver a las propuestas</button>
+          </div>
+        </form>
+        <section id="guide-review" aria-labelledby="guide-review-title" hidden>
+          <div class="heading">
+            <h3 id="guide-review-title" tabindex="-1">Revisa las propuestas</h3>
+            <button id="guide-edit-case" class="secondary" type="button">Editar el caso</button>
+          </div>
+          <details id="guide-clarification" hidden>
+            <summary><strong>Dato por confirmar</strong> <span id="guide-question"></span></summary>
+            <form id="guide-follow-up">
+              <label for="guide-answer">Tu respuesta</label>
+              <input id="guide-answer" type="text" maxlength="700" aria-describedby="guide-question" required>
+              <div id="guide-answer-context"></div>
+              <button id="guide-refine" class="secondary" type="submit">Actualizar propuestas</button>
+            </form>
+          </details>
+          <form id="guide-apply">
+            <p id="guide-review-hint" class="muted"></p>
+            <p id="guide-omitted" class="muted"></p>
+            <div id="guide-proposals"></div>
+            <div id="guide-apply-actions"><button id="guide-apply-button" type="submit">Aplicar selección</button></div>
+          </form>
+        </section>
+      </div>
     </dialog>
   </main>
 </body>

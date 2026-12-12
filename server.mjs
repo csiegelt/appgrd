@@ -12,6 +12,7 @@ import { validateGeneratedCase } from './lib/cases.mjs';
 import { validateGeneratedMaterial } from './lib/material.mjs';
 import { sessionTokens } from './lib/session-token.mjs';
 import { validateGeneratedExam, examReviewPayload, examSize } from './lib/exam.mjs';
+import { validateGeneratedProjectDraft } from './lib/proyecto-borrador.mjs';
 export { collectResponse, tutorPayload } from './lib/tutor.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -174,6 +175,7 @@ export async function createApp({ env = process.env, fetchImpl = fetch, usageFil
             if (data.generate) result.text = validateGeneratedQuestions(result.text, data.context.lessons);
             if (data.generateCase) { result.case = validateGeneratedCase(result.text, data.context.lessons, data.avoidCases || []); delete result.text; }
             if (data.generateMaterial) { result.material = validateGeneratedMaterial(result.text, data.context.lessons); delete result.text; }
+            if (data.generateProjectDraft) { result.projectDraft = validateGeneratedProjectDraft(result.text, data.projectDraft); delete result.text; }
             await meter.flush();
           } catch (err) {
             if (QUOTA_CODES.has(err.code)) meter.exhausted(err);
