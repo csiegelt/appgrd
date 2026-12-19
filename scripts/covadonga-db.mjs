@@ -202,12 +202,16 @@ export function scram(password, salt = randomBytes(16), iterations = 4096) {
   return `SCRAM-SHA-256$${iterations}:${salt.toString('base64')}$${storedKey.toString('base64')}:${serverKey.toString('base64')}`;
 }
 
+// Código del error de la CLI: el SQLSTATE de Postgres («ERROR:  22012: …»), TIEMPO si se agotó el plazo o CLI.
+// Solo el código: el texto del error puede traer datos de la fila.
+export const codigoCli = (error, stderr = '') => (String(stderr).match(/ERROR:\s+([0-9A-Z]{5}):/) || [])[1] ||
+  (error?.killed ? 'TIEMPO' : 'CLI');
 export function queryCloud(ref, sql) {
   if (!/^[a-z]{20}$/.test(ref)) throw Error('Proyecto no válido.');
   return new Promise((done,fail) => {
     const child = execFile(process.execPath,command(['db','query','--linked','--project-ref',ref]),
-      {...options(),timeout:18000,maxBuffer:8*1024*1024},(error,stdout)=>{
-        if(error) return fail(Error('Supabase no disponible.'));
+      {...options(),timeout:18000,maxBuffer:8*1024*1024},(error,stdout,stderr)=>{
+        if(error) return fail(Object.assign(Error('Supabase no disponible.'),{code:codigoCli(error,stderr)}));
         try { done(JSON.parse(stdout)[0].result); } catch { fail(Error('Respuesta no válida.')); }
       });
     child.stdin.on('error',fail);

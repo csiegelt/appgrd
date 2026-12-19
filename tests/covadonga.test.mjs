@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
-import { run, statement, inspection, scram, acceso, queryUrl } from '../scripts/covadonga-db.mjs';
+import { run, statement, inspection, scram, acceso, queryUrl, codigoCli } from '../scripts/covadonga-db.mjs';
 import { covadongaAPI } from '../lib/covadonga.mjs';
 import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos,
   itemCatalogo, editarCatalogo, catalogoInicial, prestacionesBase, configEncuesta, revisarPregunta, idsOrden, resumenRespuestas, opcionesSiNo,
@@ -263,6 +263,12 @@ test('app publicada: clave de recepción, sesión firmada y variables faltantes 
 });
 const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
 const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};
+test('código del error de la CLI de Supabase sin su texto',()=>{
+  assert.equal(codigoCli({code:1},'Initialising login role...\nunexpected status 400: {"message":"Failed to run sql query: ERROR:  23502: null value in column \\"edad\\" (Paciente)\\n"}'),'23502');
+  assert.equal(codigoCli({code:1},'ERROR:  22012: division by zero'),'22012');
+  assert.equal(codigoCli({killed:true,signal:'SIGTERM'},''),'TIEMPO');
+  assert.equal(codigoCli({code:1},'sin conexión'),'CLI');
+});
 test('aviso de Supabase con la operación y el código del error, nunca con el texto de la base',async()=>{
   const url='postgresql://appgrd_covadonga_app.'+config.APPGRD_DB_REF+':'+'x'.repeat(43)+'@aws-1-sa-east-1.pooler.supabase.com:6543/postgres';
   const env={...config,COVADONGA_DB:'url',VERCEL:'1',COVADONGA_DATABASE_URL:url,COVADONGA_PASSWORD:'clave de prueba 2027'};

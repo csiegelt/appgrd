@@ -252,7 +252,12 @@ se reintenta una vez (también ante `XX000` o `53300` del pooler). Los registros
 un error de base de datos, sin datos ni la consulta. El aviso «No se pudo
 confirmar la operación en Supabase» muestra el mismo código, por ejemplo
 `(código encuestas XX000)`, para diagnosticarlo sin acceso a los registros.
-Nunca muestra el texto del error de la base, que puede traer datos de la fila. Se conecta al pooler de Supabase con un usuario
+Nunca muestra el texto del error de la base, que puede traer datos de la fila.
+En el servidor local el código viene de la CLI de Supabase: el SQLSTATE de
+Postgres, `TIEMPO` si no respondió a tiempo o `CLI`. El servidor local
+conserva el código con que se inició: después de aplicar una migración o de
+actualizar la rama, reinícialo. Uno iniciado antes de la migración 006 no
+envía `respuestas` y cada encuesta falla con `23502`. Se conecta al pooler de Supabase con un usuario
 limitado, `appgrd_covadonga_app` (migración 003). Ese usuario lee y agrega
 filas en las tablas de Covadonga, no borra ni modifica citas de la agenda y no
 ve otras tablas del proyecto. Desde la migración 005 también corrige y elimina
