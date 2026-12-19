@@ -140,12 +140,47 @@ En `.local/appcmst/.env` se guarda `COVADONGA_CITA_KEY` (32 bytes aleatorios en
 hexadecimal). Consérvala estable y privada. Sin ella se pierde el acceso a los
 contactos cifrados y a la vinculación de encuestas con citas. No compartas el archivo.
 
-No hay clave de recepción: cualquiera que abra la app en este equipo ve y edita
-la agenda. El acceso se limita al servidor local. La API de Covadonga solo se
-activa con `HOST` 127.0.0.1 y fuera de Vercel. El servidor rechaza otros
-nombres de host y toda escritura cuyo origen no sea la propia app. Bloquea la
-sesión de Windows cuando dejes el equipo. Si `COVADONGA_PASSWORD` sigue en el
-archivo, ya no se usa.
+En el equipo local no hay clave de recepción: cualquiera que abra la app en este
+equipo ve y edita la agenda. Ese modo solo se activa con `COVADONGA_DB=cli`,
+`HOST` 127.0.0.1 y fuera de Vercel. El servidor rechaza otros nombres de host y
+toda escritura cuyo origen no sea la propia app. Bloquea la sesión de Windows
+cuando dejes el equipo.
+
+## App publicada en Vercel
+
+En Vercel la app no usa la CLI. Se conecta al pooler de Supabase con un usuario
+limitado, `appgrd_covadonga_app` (migración 003). Ese usuario solo lee y agrega
+filas en las tablas de Covadonga: no borra, no modifica citas ni encuestas y no
+ve otras tablas del proyecto. Además se pide la **clave de recepción**. La sesión
+dura 8 horas en una cookie firmada, protegida y limitada a la API de Covadonga.
+Cambiar la clave cierra todas las sesiones. Diez intentos fallidos en cinco
+minutos bloquean el ingreso por un rato.
+
+Pasos, una sola vez:
+
+1. En este equipo, `npm run db:migrate` crea el usuario limitado (sin
+   contraseña). Luego `npm run db:acceso` le fija una contraseña aleatoria, busca
+   el pooler que la acepta y deja `COVADONGA_DATABASE_URL` en
+   `.local/appcmst/.env`. A Supabase solo viaja un verificador SCRAM, nunca la
+   contraseña. Repetir `db:acceso` cambia la contraseña: actualiza Vercel después.
+2. En Vercel > Settings > Environment Variables, entorno *Production*:
+
+   | Variable | Tipo | Valor |
+   |---|---|---|
+   | `APPGRD_DB_PROJECT` | Config | `appcmst` |
+   | `APPGRD_DB_PREFIX` | Config | `appgrd_` |
+   | `APPGRD_DB_REF` | Config | la referencia de `.env` |
+   | `COVADONGA_DB` | Config | `url` (en el equipo local sigue siendo `cli`) |
+   | `COVADONGA_DATABASE_URL` | Secret | la de `.local/appcmst/.env` |
+   | `COVADONGA_CITA_KEY` | Secret | **la misma** de `.local/appcmst/.env`; con otra no se leen los contactos guardados |
+   | `COVADONGA_PASSWORD` | Secret | la clave de recepción que elijas, de 12 caracteres o más |
+
+3. Vuelve a desplegar: los cambios de variables se aplican en el siguiente
+   despliegue. Si falta algo, la página indica qué variable revisar (solo el
+   nombre, nunca el valor).
+
+La lectura de capturas con OCR necesita el modelo local de `.local/ocr`, que no
+se publica: en Vercel usa el pegado de texto.
 
 La CLI ejecuta consultas fijas desde el equipo de desarrollo con la autoridad de
 la sesión del operador. No se entrega su token al navegador. Este perfil se
@@ -175,7 +210,10 @@ falta. La ejecución de OCR usa Tesseract.js en el navegador con recursos del
 mismo servidor. `node --test tests/covadonga*.test.mjs` verifica los cálculos,
 la API HTTP, las dos migraciones y los permisos en PostgreSQL en memoria.
 Comprueba el rechazo de otros orígenes y hosts, la desactivación fuera del
-equipo local, reintentos sin duplicar, pacientes repetidos, citas
+equipo local, la migración 003 y los permisos del usuario limitado (lee y agrega,
+sin borrar, modificar ni ver otras tablas), el verificador SCRAM, la clave de
+recepción con sesión firmada (alterada, de otra dirección o de otra clave se
+rechaza) y que los avisos de configuración no muestren valores, reintentos sin duplicar, pacientes repetidos, citas
 atendidas, recuperación por día con el estado final de la encuesta, vinculación
 de la encuesta, reincidencia por RUT entre citas, conteo de citas por mes con
 índices de día, consolidado mensual, formato de RUT y teléfono, y rechazo de
@@ -192,5 +230,6 @@ repite otro a la misma hora, que aparece como reincidente. La prueba comprueba q
 de la confirmación, que las solicitudes con contactos son solo los guardados al
 servidor local y que la imagen y las filas desmarcadas nunca se envían. También
 verifica la salida, el consolidado mensual (indicadores, hallazgos, gráfico con
-detalle accesible y tabla), los skeleton de carga del panel y de la lista, y un
+detalle accesible y tabla), los skeleton de carga del panel y de la lista, el ingreso con clave de la app
+publicada (clave incorrecta, entrada y salida) con respuestas simuladas, y un
 ancho móvil de 375 píxeles con la tarjeta desplegada. Las pruebas usan datos ficticios y base en memoria.

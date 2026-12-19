@@ -40,7 +40,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.waitForSelector('#guardar:enabled');
   assert.equal(await page.$eval('#estado',e=>e.textContent),'Conectado a Supabase');
   assert.deepEqual(await page.$$eval('#acceso,#salir',els=>els.map(e=>e.hidden)),[true,true]);
-  assert.equal(await page.$('#login,[type=password]'),null);
+  assert.equal(await page.$eval('#ingreso',e=>e.hidden),true);
   assert.equal(await page.$eval('#agenda',e=>e.hidden),false);
   await page.evaluate(()=>{
     const dt=new DataTransfer();
@@ -241,5 +241,43 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('#demo');
   assert.equal(await page.$eval('#estado',e=>e.textContent),'Prueba local');
   assert.equal(await page.$eval('#salir',e=>e.hidden),false);
+  // App publicada (respuestas simuladas): pide la clave, avisa si es incorrecta, entra y cierra sesión.
+  const publicada=await browser.newPage();
+  publicada.setDefaultTimeout(12000);
+  publicada.on('pageerror',e=>errors.push(e.message));
+  await publicada.setViewport({width:1390,height:900});
+  await publicada.setRequestInterception(true);
+  let sesionActiva=false;const pedidas=[];
+  publicada.on('request',r=>{
+    const ruta=new URL(r.url()).pathname;
+    if(!ruta.startsWith('/api/covadonga/'))return r.continue();
+    pedidas.push(ruta);
+    const responder=(status,body)=>r.respond({status,contentType:'application/json',body:JSON.stringify(body)});
+    if(ruta.endsWith('/entrar')){sesionActiva=JSON.parse(r.postData()).clave==='clave de prueba 2027';
+      return sesionActiva?responder(200,{ok:true}):responder(401,{error:'La clave no es correcta.',code:'LOGIN'});}
+    if(ruta.endsWith('/salir')){sesionActiva=false;return responder(200,{ok:true});}
+    if(!sesionActiva)return responder(401,{error:'Ingresa con la clave de recepción.',code:'LOGIN'});
+    if(ruta.endsWith('/panel'))return responder(200,{encuestas:[],meses:[],citas:[],reincidencia:[]});
+    if(ruta.endsWith('/agenda/dia'))return responder(200,[]);
+    return responder(404,{error:'Operación no disponible.'});
+  });
+  await publicada.goto('http://127.0.0.1:'+local.address().port+'/manual/covadonga/index.html');
+  await publicada.waitForSelector('#ingreso:not([hidden])');
+  assert.equal(await publicada.$eval('#acceso-titulo',e=>e.textContent),'Ingresa a Covadonga');
+  assert.equal(await publicada.evaluate(()=>document.activeElement.name),'clave');
+  await publicada.screenshot({path:'test-results/covadonga-ingreso.png'});
+  await publicada.type('#ingreso [name=clave]','clave equivocada 1');
+  await publicada.click('#ingreso button');
+  await publicada.waitForFunction(()=>document.querySelector('#mensaje').textContent==='La clave no es correcta.');
+  await publicada.$eval('#ingreso [name=clave]',e=>e.value='');
+  await publicada.type('#ingreso [name=clave]','clave de prueba 2027');
+  await publicada.click('#ingreso button');
+  await publicada.waitForSelector('#estado.equipo');
+  assert.deepEqual(await publicada.evaluate(()=>['acceso','ingreso','salir'].map(id=>document.getElementById(id).hidden)),[true,true,false]);
+  assert.equal(await publicada.$eval('#ingreso [name=clave]',e=>e.value),'');
+  await publicada.click('#salir');
+  await publicada.waitForSelector('#ingreso:not([hidden])');
+  assert.ok(pedidas.includes('/api/covadonga/salir'));
+  assert.equal(await publicada.$eval('#estado',e=>e.className),'');
   assert.deepEqual(errors,[]);
 });

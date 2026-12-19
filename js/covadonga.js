@@ -15,7 +15,7 @@ const textos={
   consolidado:['Consolidado mensual','Indicadores automáticos del mes para decidir: tasas, cupos perdidos, reincidencia y motivo principal.']
 };
 const vacios=()=>({encuestas:[],meses:[],citas:[],reincidencia:[]});
-let datos=vacios(), modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false, cargandoPanel=false;
+let datos=vacios(), modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false, cargandoPanel=false, clave=false;
 function options(el, items, placeholder) {
   el.replaceChildren(...(placeholder===undefined?[]:[new Option(placeholder,'')]));
   if(Array.isArray(items)) items.forEach(v=>el.add(new Option(v,v)));
@@ -84,11 +84,14 @@ const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
 }});
 limpiarForm.onclick=e=>{e.preventDefault();turnos.cerrar();};
 function controles() {
-  // Sin clave: la app se conecta sola a Supabase. Salir solo aplica al modo de prueba.
+  // En el equipo local la app se conecta sola, sin clave. En la app publicada se pide la clave
+  // de recepción; Salir cierra esa sesión o el modo de prueba.
   $('acceso').hidden=!!modo||conectando;
-  $('salir').hidden=modo!=='demo';
+  $('ingreso').hidden=!clave||!!modo;
+  if(clave)$('reconectar').hidden=true;
+  $('salir').hidden=!(modo==='demo'||modo==='equipo'&&clave);
   $('aviso-demo').hidden=modo!=='demo';
-  $('estado').textContent=modo==='demo'?'Prueba local':modo?'Conectado a Supabase':conectando?'Conectando con Supabase…':'Sin conexión con Supabase';
+  $('estado').textContent=modo==='demo'?'Prueba local':modo?'Conectado a Supabase':conectando?'Conectando con Supabase…':clave?'Sesión cerrada':'Sin conexión con Supabase';
   $('estado').className=modo;
   for(const el of document.querySelectorAll('main button, main input, main select, main textarea')) {
     if(el.matches('[name="motivo"][value="confirmo"]')) continue;
@@ -116,8 +119,18 @@ async function operar(fn) {
   catch(e){
     if(e.code==='CONFIG') {
       $('acceso-titulo').textContent='Conexión pendiente';
-      $('acceso-texto').textContent='Falta configurar Supabase en este equipo. Puedes explorar el módulo con ejemplos ficticios.';
+      $('acceso-texto').textContent=e.message.startsWith('Configura en Vercel')?e.message+' Mientras tanto puedes explorar el módulo con ejemplos ficticios.'
+        :'Falta configurar Supabase en este equipo. Puedes explorar el módulo con ejemplos ficticios.';
       $('reconectar').hidden=true;
+    } else if(e.code==='LOGIN') {
+      // Sin sesión o sesión vencida: se descartan los datos de pacientes en pantalla.
+      const habia=modo==='equipo';
+      if(habia)limpiarPrivado();
+      clave=true;
+      $('acceso-titulo').textContent='Ingresa a Covadonga';
+      $('acceso-texto').textContent='Escribe la clave de recepción. La sesión dura 8 horas en este navegador.';
+      if(habia||e.message==='La clave no es correcta.')aviso(habia?'La sesión terminó. Ingresa de nuevo con la clave de recepción.':e.message,true,false);
+      queueMicrotask(()=>$('ingreso').elements.clave.focus());
     } else aviso(e.status?e.message:'No se confirmó la operación. Comprueba la conexión y actualiza los indicadores.',true);
   } finally {ocupado=false;controles();}
 }
@@ -146,7 +159,17 @@ function conectar(){
   }).then(()=>{panel();alConectar();});
 }
 $('reconectar').onclick=conectar;
-$('salir').onclick=()=>{limpiarPrivado();controles();conectar();};
+$('salir').onclick=()=>operar(async()=>{
+  if(modo==='equipo'&&clave)await api('salir',{});
+  limpiarPrivado();
+}).then(conectar);
+$('ingreso').onsubmit=e=>{
+  e.preventDefault();
+  const campo=$('ingreso').elements.clave;
+  let dentro=false;
+  operar(async()=>{await api('entrar',{clave:campo.value});dentro=true;})
+    .then(()=>{if(dentro){campo.value='';conectar();}});
+};
 $('demo').onclick=()=>{
   modo='demo';
   const [y,m]=mes.split('-').map(Number), previo=new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7);

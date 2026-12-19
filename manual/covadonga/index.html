@@ -26,7 +26,8 @@
     <div class="tools"><span id="estado">Conectando con Supabase…</span><button class="outline" id="salir" hidden>Salir</button></div>
   </div>
   <div id="acceso" class="notice" hidden>
-    <div><strong id="acceso-titulo">Sin conexión con Supabase</strong><p id="acceso-texto">No se pudo consultar la base. Comprueba la conexión a internet y la sesión de la CLI de Supabase, y reintenta.</p></div>
+    <div><strong id="acceso-titulo">Sin conexión con Supabase</strong><p id="acceso-texto">No se pudo consultar la base. Comprueba la conexión a internet y la sesión de la CLI de Supabase, y reintenta.</p>
+      <form id="ingreso" hidden><label>Clave de recepción<input type="password" name="clave" autocomplete="current-password" required minlength="12" maxlength="200"></label><button>Entrar</button></form></div>
     <div class="row"><button id="reconectar">Reintentar</button><button class="outline" id="demo">Probar con ejemplos</button></div>
   </div>
   <div class="notice trial" id="aviso-demo" hidden>Modo de prueba con datos ficticios. Los cambios se pierden al salir. No ingreses datos reales.</div>

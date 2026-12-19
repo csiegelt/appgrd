@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,6 +9,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workdir = resolve(root, '.local/appcmst/cli');
 const migration = resolve(root, 'supabase/covadonga/001_encuesta.sql');
 const agendaMigration = resolve(root, 'supabase/covadonga/002_agenda.sql');
+const accessMigration = resolve(root, 'supabase/covadonga/003_acceso.sql');
+export const rolApp = 'appgrd_covadonga_app';
 export const inspection = `select
   to_regclass('public.appgrd_covadonga_agenda') is not null as agenda,
   (select obj_description(oid,'pg_class') from pg_class where relnamespace='public'::regnamespace
@@ -16,7 +19,10 @@ export const inspection = `select
     ('appgrd_covadonga_encuestas','appgrd_covadonga_meses') and relkind='r' and relrowsecurity)::int as protegidas,
   (select count(*) from pg_class where relnamespace='public'::regnamespace and starts_with(relname,'appgrd_covadonga_'))::int as objetos,
   (select count(*) from pg_proc where pronamespace='public'::regnamespace and starts_with(proname,'appgrd_covadonga_'))::int as funciones,
-  obj_description(to_regprocedure('public.appgrd_covadonga_panel()'),'pg_proc') as version`;
+  obj_description(to_regprocedure('public.appgrd_covadonga_panel()'),'pg_proc') as version,
+  (select count(*) from pg_policy where starts_with(polname,'appgrd_covadonga_app_'))::int as politicas,
+  exists(select from pg_roles where rolname='appgrd_covadonga_app' and rolcanlogin and not rolsuper
+    and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication) as rol`;
 
 function options() {
   // La CLI usa su sesión oficial. No heredar overrides de proyecto, URL, claves ni credenciales del servidor.
@@ -62,6 +68,29 @@ export function statement(action, row) {
   if (!insert) throw Error('Operación no admitida.');
   return 'with written as (' + insert + ' returning 1) select exists(select 1 from written) as result';
 }
+// App publicada (Vercel): conexión al pooler de Supabase con el usuario limitado de la
+// migración 003. Sin sentencias preparadas (modo transacción) y una conexión por instancia.
+let cliente, clienteUrl;
+export async function queryUrl(url, sql) {
+  if (!cliente || clienteUrl !== url) {
+    const { default: postgres } = await import('postgres');
+    cliente = postgres(url, { prepare:false, max:1, idle_timeout:20, connect_timeout:10, ssl:'require', onnotice:()=>{} });
+    clienteUrl = url;
+  }
+  const [row] = await cliente.unsafe(sql);
+  return row.result;
+}
+
+// Verificador SCRAM-SHA-256 (RFC 5802/7677): la contraseña nunca viaja ni queda en los registros
+// de Supabase; solo se envía el verificador, del que no se puede recuperar la contraseña.
+export function scram(password, salt = randomBytes(16), iterations = 4096) {
+  const salted = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
+  const clientKey = createHmac('sha256', salted).update('Client Key').digest();
+  const storedKey = createHash('sha256').update(clientKey).digest();
+  const serverKey = createHmac('sha256', salted).update('Server Key').digest();
+  return `SCRAM-SHA-256$${iterations}:${salt.toString('base64')}$${storedKey.toString('base64')}:${serverKey.toString('base64')}`;
+}
+
 export function queryCloud(ref, sql) {
   if (!/^[a-z]{20}$/.test(ref)) throw Error('Proyecto no válido.');
   return new Promise((done,fail) => {
@@ -100,8 +129,11 @@ export function run(action, env, execute = cli) {
   function status() {
     const [row] = execute([...target,inspection]);
     if (row?.protegidas === 2 && row.version === 'appgrd_covadonga_001' && row.funciones === 1) {
-      if (row.agenda===true && row.sello==='appgrd_covadonga_002') return 'instalada';
-      if (row.agenda===false && row.sello===null) return 'agenda pendiente';
+      if (row.agenda===true && row.sello==='appgrd_covadonga_002') {
+        if (row.politicas === 7 && row.rol === true) return 'instalada';
+        if (row.politicas === 0) return 'acceso pendiente';
+      }
+      if (row.agenda===false && row.sello===null && row.politicas===0) return 'agenda pendiente';
     }
     if (row?.objetos === 0 && row.funciones === 0) return 'pendiente';
     throw Error('Existen objetos de Covadonga con un esquema diferente. Se conserva todo.');
@@ -117,16 +149,59 @@ export function run(action, env, execute = cli) {
       execute([...target,'--file',agendaMigration]);
       state=status();
     }
+    if(state==='acceso pendiente'){
+      execute([...target,'--file',accessMigration]);
+      state=status();
+    }
     if (state !== 'instalada') throw Error('No se pudo verificar la instalación.');
   }
-  return { project:project.name, ref:project.id, state };
+  return { project:project.name, ref:project.id, region:project.region, state };
+}
+
+// Fija una contraseña nueva y aleatoria al usuario limitado, busca el pooler que la acepta y deja
+// COVADONGA_DATABASE_URL en .local/appcmst/.env (ignorado por Git) para copiarla en Vercel.
+export async function acceso(env, { execute = cli, setPassword = verificadorPorStdin, probar = probarUrl, guardar = guardarUrl } = {}) {
+  const { ref, region, state } = run('check', env, execute);
+  if (state !== 'instalada') throw Error('Primero ejecuta npm run db:migrate para crear el usuario limitado.');
+  if (!/^[a-z]{2}-[a-z]+-\d$/.test(region || '')) throw Error('No se pudo leer la región del proyecto.');
+  const password = randomBytes(32).toString('base64url');
+  setPassword(ref, `alter role ${rolApp} password '${scram(password)}'`);
+  const urls = ['aws-0','aws-1','aws-2'].map(p => `postgresql://${rolApp}.${ref}:${password}@${p}-${region}.pooler.supabase.com:6543/postgres`);
+  for (let intento = 0; intento < 4; intento++) {
+    for (const url of urls) if (await probar(url)) { guardar(url); return { ref, host:new URL(url).hostname }; }
+    await new Promise(ok => setTimeout(ok, 5000));
+  }
+  throw Error('La contraseña quedó fijada, pero ningún pooler la aceptó. Revisa en Supabase > Connect el host del Transaction pooler.');
+}
+function verificadorPorStdin(ref, sql) {
+  try { execFileSync(process.execPath, command(['db','query','--linked','--project-ref',ref]), { ...options(), input:sql, stdio:['pipe','pipe','pipe'], timeout:60000 }); }
+  catch { throw Error('No se pudo fijar la contraseña del usuario limitado.'); }
+}
+async function probarUrl(url) {
+  const { default: postgres } = await import('postgres');
+  const sql = postgres(url, { prepare:false, max:1, connect_timeout:10, ssl:'require', onnotice:()=>{} });
+  try { const [r] = await sql`select current_user as u`; return r.u === rolApp; }
+  catch { return false; }
+  finally { await sql.end({ timeout:2 }).catch(()=>{}); }
+}
+function guardarUrl(url) {
+  const file = resolve(root, '.local/appcmst/.env');
+  let texto = '';
+  try { texto = readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const lineas = texto.split(/\r?\n/).filter(l => l && !l.startsWith('COVADONGA_DATABASE_URL='));
+  writeFileSync(file, [...lineas, 'COVADONGA_DATABASE_URL=' + url, ''].join('\n'), { mode:0o600 });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    if (process.argv.length !== 3) throw Error('Usa npm run db:check o npm run db:migrate sin argumentos.');
+    if (process.argv.length !== 3) throw Error('Usa npm run db:check, db:migrate o db:acceso sin argumentos.');
     loadEnvFile(resolve(root,'.env'));
-    const result = run(process.argv[2],process.env);
-    console.log(`${result.project} (${result.ref}) · Migración Covadonga ${result.state}.`);
+    if (process.argv[2] === 'acceso') {
+      const r = await acceso(process.env);
+      console.log(`Usuario limitado listo en ${r.host}. COVADONGA_DATABASE_URL quedó en .local/appcmst/.env: cópiala como Secret en Vercel.`);
+    } else {
+      const result = run(process.argv[2],process.env);
+      console.log(`${result.project} (${result.ref}) · Migración Covadonga ${result.state}.`);
+    }
   } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

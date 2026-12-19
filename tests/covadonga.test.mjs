@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
-import { run, statement, inspection } from '../scripts/covadonga-db.mjs';
+import { run, statement, inspection, scram, acceso } from '../scripts/covadonga-db.mjs';
 import { covadongaAPI } from '../lib/covadonga.mjs';
 import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos } from '../js/covadonga-datos.js';
 import { filas, rutValido, validarFila, formatearRut, formatearFono } from '../js/covadonga-filas.js';
@@ -56,6 +56,60 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
   assert.match(hallazgos(enero).join(' '),/No hay agenda cargada/);
   assert.match(hallazgos(febrero,enero).join(' '),/dentro de la meta.*Cambio de agenda.*2 pacientes reinciden.*75,0 %/);
 });
+test('acceso publicado: contraseña aleatoria enviada como verificador y pooler que la acepta',async()=>{
+  const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY',region:'sa-east-1'};
+  const instalada=args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:7,rol:true}];
+  let sql='', guardada='';
+  const r=await acceso(config,{execute:instalada,setPassword:(ref,s)=>{assert.equal(ref,project.id);sql=s;},
+    probar:async url=>url.includes('@aws-1-'),guardar:url=>{guardada=url;}});
+  assert.equal(r.host,'aws-1-sa-east-1.pooler.supabase.com');
+  const clave=new URL(guardada).password;
+  assert.match(clave,/^[A-Za-z0-9_-]{43}$/);
+  assert.match(sql,/^alter role appgrd_covadonga_app password 'SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+'$/);
+  assert.ok(!sql.includes(clave));
+  // La URL guardada es exactamente la que acepta la app publicada.
+  const env={...config,COVADONGA_DB:'url',VERCEL:'1',COVADONGA_DATABASE_URL:guardada,COVADONGA_PASSWORD:'clave de prueba 2027'};
+  await assert.rejects(covadongaAPI({env,json:()=>{},readJSON:async()=>({}),query:async()=>{throw Error('no');}})({method:'GET',headers:{}},{},'panel','https://app.example.test'),{status:401,code:'LOGIN'});
+  await assert.rejects(acceso(config,{execute:args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:0}]}),/db:migrate/);
+});
+test('app publicada: clave de recepción, sesión firmada y variables faltantes sin valores',async()=>{
+  const url='postgresql://appgrd_covadonga_app.'+config.APPGRD_DB_REF+':'+'x'.repeat(43)+'@aws-1-sa-east-1.pooler.supabase.com:6543/postgres';
+  const env={...config,COVADONGA_DB:'url',VERCEL:'1',COVADONGA_DATABASE_URL:url,COVADONGA_PASSWORD:'clave de prueba 2027'};
+  const origen='https://app.example.test';
+  let consultas=0, enviado;
+  const respuesta=()=>({headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;}});
+  const crear=(e=env)=>covadongaAPI({env:e,json:(res,status,data)=>{enviado={status,data,cookie:res.headers?.['set-cookie']};},readJSON:async req=>req.body,
+    query:async()=>{consultas++;return {panel:{encuestas:[],meses:[]},citas:{},historial:[]};}});
+  const api=crear();
+  const llamar=(route,{method='GET',body,cookie,desde=origen,app=api}={})=>app({method,body,headers:cookie?{cookie}:{}},respuesta(),route,desde).then(()=>enviado);
+  await assert.rejects(llamar('panel'),{status:401,code:'LOGIN'});
+  await assert.rejects(llamar('entrar',{method:'POST',body:{clave:'otra clave cualquiera'}}),{status:401,code:'LOGIN'});
+  await assert.rejects(llamar('entrar',{method:'POST',body:{}}),{status:401});
+  assert.equal(consultas,0);
+  const ok=await llamar('entrar',{method:'POST',body:{clave:env.COVADONGA_PASSWORD}});
+  assert.equal(ok.status,200);
+  assert.match(ok.cookie,/^covadonga=[\w-]+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/api\/covadonga; Max-Age=28800$/);
+  const token=ok.cookie.split(';')[0];
+  assert.equal((await llamar('panel',{cookie:token})).status,200);
+  assert.equal(consultas,1);
+  // Firma alterada, contenido cambiado, otra dirección u otra clave: la sesión no vale.
+  const [v,s]=token.slice(10).split('.');
+  const falso=Buffer.from(JSON.stringify({exp:Date.now()+1000,aud:origen})).toString('base64url');
+  for(const cookie of ['covadonga='+v+'.'+(s.startsWith('A')?'B':'A')+s.slice(1),'covadonga='+falso+'.'+s,'covadonga='+v])
+    await assert.rejects(llamar('panel',{cookie}),{status:401});
+  await assert.rejects(llamar('panel',{cookie:token,desde:'https://otra.example.test'}),{status:401});
+  await assert.rejects(llamar('panel',{cookie:token,app:crear({...env,COVADONGA_PASSWORD:'clave nueva de prueba'})}),{status:401});
+  assert.equal(consultas,1);
+  assert.match((await llamar('salir',{method:'POST',body:{}})).cookie,/^covadonga=; .*Max-Age=0$/);
+  // Configuración incompleta en Vercel: indica el nombre de la variable, nunca su valor.
+  for(const [cambio,falta] of [[{COVADONGA_DATABASE_URL:url.replace('appgrd_covadonga_app.','postgres.')},/COVADONGA_DATABASE_URL/],
+    [{COVADONGA_DATABASE_URL:url.replace(':6543',':5432')},/COVADONGA_DATABASE_URL/],[{COVADONGA_PASSWORD:'corta'},/COVADONGA_PASSWORD/],
+    [{COVADONGA_DB:'cli'},/COVADONGA_DB=url/],[{COVADONGA_CITA_KEY:''},/COVADONGA_CITA_KEY/],[{APPGRD_DB_PROJECT:''},/APPGRD_DB_PROJECT=appcmst/]]){
+    await assert.rejects(llamar('panel',{app:crear({...env,...cambio})}),e=>e.status===503&&e.code==='CONFIG'&&falta.test(e.message)&&
+      !e.message.includes('x'.repeat(43))&&!e.message.includes('clave de prueba')&&!e.message.includes(config.APPGRD_DB_REF));
+  }
+  assert.equal(consultas,1);
+});
 const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
 const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};
 test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=>{
@@ -88,20 +142,21 @@ test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=
   for(const cita of ['AG-2027-01-01-B-0810-ABCDEF','AG-2027-01-01-A-0810-abcdef','X',7])assert.notEqual(validarFila({...registro,cita}).cita,cita);
 });
 test('el destino, los estados parciales, el pin, el perfil y la revisión de archivos fallan de forma cerrada',()=>{
-  const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY'};
+  const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY',region:'sa-east-1'};
   let writes=0;
   const exec=(list,partial=false)=>args=>{
     if(args[0]==='projects')return list;
     assert.deepEqual(args.slice(0,5),['db','query','--linked','--project-ref',project.id]);
-    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(writes?'002_agenda.sql':'001_encuesta.sql'));writes++;return;}
-    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes===2,sello:writes===2?'appgrd_covadonga_002':null}:{objetos:+partial,funciones:0}];
+    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(['001_encuesta.sql','002_agenda.sql','003_acceso.sql'][writes]));writes++;return;}
+    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes>=2,sello:writes>=2?'appgrd_covadonga_002':null,politicas:writes>=3?7:0,rol:writes>=3}
+      :{objetos:+partial,funciones:0,politicas:0}];
   };
   for(const list of [[],[project,project],[{...project,name:'other'}],[{...project,status:'PAUSED'}],[{...project,id:'b'.repeat(20)}]])assert.throws(()=>run('migrate',config,exec(list)));
   assert.throws(()=>run('migrate',{...config,APPGRD_DB_REF:''},exec([project])));
   assert.throws(()=>run('migrate',config,exec([project],true)));
   assert.equal(run('check',config,exec([project])).state,'pendiente');assert.equal(writes,0);
   for(let i=0;i<2;i++)assert.equal(run('migrate',config,exec([project])).state,'instalada');
-  assert.equal(writes,2);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
+  assert.equal(writes,3);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
 });
 test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y totales',async t=>{
   const db=new PGlite();
@@ -114,6 +169,13 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal((await db.query(inspection)).rows[0].agenda,false);
   await db.exec(readFileSync('supabase/covadonga/002_agenda.sql','utf8'));
   assert.equal((await db.query(inspection)).rows[0].sello,'appgrd_covadonga_002');
+  assert.deepEqual([(await db.query(inspection)).rows[0].politicas,(await db.query(inspection)).rows[0].rol],[0,false]);
+  await db.exec(readFileSync('supabase/covadonga/003_acceso.sql','utf8'));
+  assert.deepEqual([(await db.query(inspection)).rows[0].politicas,(await db.query(inspection)).rows[0].rol],[7,true]);
+  // El verificador SCRAM se guarda tal cual: PostgreSQL lo reconoce y no lo trata como contraseña.
+  const verificador=scram('clave-sintetica-de-prueba');
+  await db.exec(`alter role appgrd_covadonga_app password '${verificador}'`);
+  assert.equal((await db.query("select rolpassword from pg_authid where rolname='appgrd_covadonga_app'")).rows[0].rolpassword,verificador);
   for(const role of ['anon','authenticated','service_role']){
     await db.exec('set role '+role);
     for(const query of ['select * from public.appgrd_covadonga_agenda','select * from public.appgrd_covadonga_encuestas','select * from public.appgrd_covadonga_meses',statement('panel')])await assert.rejects(db.query(query),/permission denied/);
@@ -192,7 +254,7 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal(conCitas.reincidencia.length,2);
   assert.equal(new Set(conCitas.reincidencia.map(e=>e.p)).size,1);
   assert.equal(reincidencia(conCitas.reincidencia,fixture.mes).reincidentes,1);
-  await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64) where cita_hash=(select min(cita_hash) from public.appgrd_covadonga_agenda)");
+  await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64) where cita_hash=(select min(cita_hash) from public.appgrd_covadonga_agenda where dia_hash=(select dia_hash from public.appgrd_covadonga_agenda group by dia_hash having count(*)>1))");
   assert.equal((await send('agenda/dia',fecha)).status,503);
   // Contenido cifrado intercambiado entre citas con encuesta: el historial no se acepta.
   assert.equal((await send('panel')).status,200);
@@ -202,4 +264,16 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
     const {cita,...data}=encuesta({...fixture,motivo,edad:edades[i%edades.length],especialidad:especialidades[i]});
     assert.equal(await result(statement('encuestas',{...data,cita_hash:String(i).padStart(64,'0')})),true);
   }
+  // Usuario limitado de la app publicada: lee y agrega en Covadonga, sin borrar, sin modificar y sin ver otras tablas.
+  await db.exec('set role appgrd_covadonga_app');
+  try {
+    assert.ok((await result(statement('resumen',{dias:[]}))).panel.encuestas.length>0);
+    assert.equal((await result(statement('agenda/dia',{dia_hash:'f'.repeat(64)}))).dia.length,0);
+    assert.equal(await result(statement('encuestas',{...encuesta(fixture),cita:undefined,cita_hash:'e'.repeat(64)})),true);
+    assert.equal(await result(statement('agenda/guardar',[{cita_hash:'d'.repeat(64),dia_hash:'d'.repeat(64),cifrado:'A'.repeat(60)}])),1);
+    assert.equal(await result(statement('meses',{mes:'2027-03',atendidas:1,nsp:1,anuladas:1})),true);
+    for(const prohibida of ['delete from public.appgrd_covadonga_agenda','update public.appgrd_covadonga_encuestas set mes=mes',
+      'update public.appgrd_covadonga_agenda set cifrado=cifrado','delete from public.appgrd_covadonga_meses','select * from public.otra','truncate public.appgrd_covadonga_encuestas'])
+      await assert.rejects(db.query(prohibida),/permission denied/,prohibida);
+  } finally { await db.exec('reset role'); }
 });
