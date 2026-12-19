@@ -15,7 +15,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   const db=new PGlite();
   t.after(()=>db.close());
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
-  for(const file of ['001_encuesta','002_agenda'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
+  for(const file of ['001_encuesta','002_agenda','003_acceso','004_asistencia'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
   const server=await startServer(0,{env:equipo,usageFile:null,covadongaQuery:async(_,statement)=>{
     sql.push(statement);
     if(pausa&&statement.includes(pausa.texto))await pausa.espera;
@@ -125,6 +125,9 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal(await page.$eval('[name=tipo]',e=>e.value),'nsp');
   assert.match(await page.$eval('[name=cita]',e=>e.value),new RegExp('^AG-'+proximo+'-TEST1-0915-[A-Z2-9]{6}$'));
   await shot('agenda');
+  // Prestación y valor en pesos, con separador de miles al escribir.
+  await page.type('[name=prestacion]','Consulta cardiología');await page.type('[name=valor]','25000');
+  assert.equal(await page.$eval('[name=valor]',e=>e.value),'25.000');
   await page.click('[value=agenda]');await page.click('[value=si]');await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('guardada'));
   await page.waitForSelector('#registro > #encuesta:not(.en-tarjeta)');
@@ -171,8 +174,23 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.deepEqual(await page.$$eval('.reincide',e=>e.map(x=>x.textContent)),['↻ Reincidente · 1 falta previa']);
   await page.$$eval('.paciente',cards=>cards.find(c=>c.querySelector('.reincide')).querySelector('.persona').click());
   await page.waitForSelector('.cuerpo #encuesta');
+  // Una prestación ya registrada propone su valor promedio.
+  await page.type('[name=prestacion]','Consulta cardiología');
+  await page.$eval('[name=prestacion]',e=>e.dispatchEvent(new Event('change',{bubbles:true})));
+  assert.equal(await page.$eval('[name=valor]',e=>e.value),'25.000');
   await page.click('[value=reincidente]');await page.click('[value=no]');await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelectorAll('.hecha').length===2&&document.querySelector('#mensaje').textContent.includes('guardada'));
+  // Asistió: sin motivo ni recuperación del cupo, con prestación y valor.
+  await page.$$eval('.persona',b=>b.find(x=>x.textContent.includes('Llegada De Prueba')).click());
+  await page.waitForSelector('.cuerpo #encuesta');
+  await page.select('[name=tipo]','asistio');
+  assert.deepEqual(await page.evaluate(()=>['bloque-motivo','bloque-recuperacion'].map(id=>document.getElementById(id).hidden)),[true,true]);
+  await page.type('[name=prestacion]','Control general');await page.type('[name=valor]','18000');
+  await page.click('#guardar');
+  await page.waitForFunction(()=>document.querySelectorAll('.hecha').length===3);
+  assert.ok(await page.$$eval('.marca',m=>m.some(x=>x.textContent==='Asistió ✓')));
+  // Las dos citas de Abril Luna quedan como reincidentes; Asistió no suma faltas.
+  assert.deepEqual(await page.$$eval('.paciente',c=>c.filter(x=>x.querySelector('.reincide')).map(x=>x.querySelector('strong').textContent.includes('Abril Luna'))),[true,true]);
   await page.click('nav [data-go=indicadores]');
   assert.match(await page.$eval('#pareto',e=>e.textContent),/Cambio de agenda/);
   assert.match(await page.$eval('#resumen',e=>e.textContent),/Pacientes reincidentes1100,0 % de 1 pacientes con faltas/);
@@ -190,9 +208,10 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal(await page.$eval('#titulo',e=>e.textContent),'Consolidado mensual');
   assert.equal(await page.$eval('#mes-consolidado',e=>e.value),proximo.slice(0,7));
   const kpis=await page.$eval('#kpis',e=>e.innerText);
-  for(const texto of [/Tasa combinada\s*50,0 %/,/Sobre la meta de 12\s%/,/Citas agendadas\s*4/,/2 atendidas/,/Cupos perdidos\s*1/,/Reincidencia\s*100,0 %/,/Motivo principal\s*(Cambio de agenda|Paciente reincidente)/])
+  for(const texto of [/Tasa combinada\s*50,0 %/,/Sobre la meta de 12\s%/,/Citas agendadas\s*4/,/2 atendidas/,/Cupos perdidos\s*1/,/Reincidencia\s*100,0 %/,/Valor perdido\s*\$25\.000/,/Atenciones registradas\s*1/,/\$18\.000/,/Motivo principal\s*(Cambio de agenda|Paciente reincidente)/])
     assert.match(kpis,texto);
   assert.ok((await page.$$('#hallazgos li')).length>=3);
+  assert.match(await page.$eval('#prestaciones-mes',e=>e.textContent),/Consulta cardiología02\$0\$25\.000Control general10\$18\.000\$0/);
   assert.equal((await page.$$('#tendencia .columna.actual')).length,1);
   await page.$eval('#tendencia .mes',e=>e.focus());
   assert.match(await page.$eval('#tendencia .tooltip:not([hidden])',e=>e.textContent),/50,0 %.*2 faltas de 4 citas/);
@@ -230,7 +249,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.waitForSelector('.cuerpo #encuesta');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,'tarjeta desplegada');
   await shot('movil-agenda');
-  assert.equal(sql.filter(q=>q.startsWith('with written')).length,6);
+  assert.equal(sql.filter(q=>q.startsWith('with written')).length,7);
   // Sin configuración de Supabase: aviso de conexión pendiente y modo de prueba.
   const local=await startServer(0,{env:{},usageFile:null});
   t.after(()=>new Promise(done=>local.close(done)));

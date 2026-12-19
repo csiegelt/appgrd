@@ -101,15 +101,20 @@
               <label>Edad en años<select name="edad" required></select></label>
               <label>Especialidad<select name="especialidad" required></select></label>
             </div>
+            <div class="pair">
+              <label>Prestación<input name="prestacion" maxlength="60" list="prestaciones" spellcheck="false" placeholder="Ej. Consulta (opcional)"></label>
+              <label>Valor<span class="fono prefijo"><span aria-hidden="true">$</span><input name="valor" inputmode="numeric" maxlength="11" placeholder="25.000 (opcional)" aria-label="Valor en pesos"></span></label>
+            </div>
+            <datalist id="prestaciones"></datalist>
             <p class="hint manual">Usa solo el código de la cita en el formulario. Los datos de contacto se administran en Agenda.</p>
           </fieldset>
-          <fieldset class="card"><legend class="sr">Recuperación del cupo</legend>
+          <fieldset class="card" id="bloque-recuperacion"><legend class="sr">Recuperación del cupo</legend>
             <h2><span class="step">2</span>¿Se recuperó el cupo?</h2>
             <p>Verifica en la agenda si otra persona fue atendida en ese horario.</p>
             <div id="recuperacion" class="chips"></div>
           </fieldset>
         </div>
-        <fieldset class="card reasons"><legend class="sr">Motivo principal</legend>
+        <fieldset class="card reasons" id="bloque-motivo"><legend class="sr">Motivo principal</legend>
           <h2><span class="step">3</span>Motivo principal</h2>
           <p>Elige una opción según la llamada o la revisión de la agenda.</p>
           <div id="motivos"></div>
@@ -151,6 +156,11 @@
       <div class="card"><h2>Tasa combinada por mes</h2><p>Columnas por mes frente a la meta de 12 %. Pasa el cursor o usa Tab para ver el detalle.</p><div id="tendencia"></div></div>
     </div>
     <div class="card">
+      <h2>Prestaciones del mes</h2>
+      <p>Asistencias y faltas por prestación, con el valor registrado en las encuestas. Ordenadas por valor perdido.</p>
+      <div id="prestaciones-mes"></div>
+    </div>
+    <div class="card">
       <h2>Evolución mensual</h2>
       <div id="evolucion"></div>
       <div class="calculations">
@@ -158,6 +168,7 @@
         <p><b>Citas</b> = pacientes cargados en la agenda del mes. <b>Atendidas</b> (estimadas) = citas sin encuesta de NSP ni anulación.</p>
         <p><b>Tasa NSP</b> = 100 × NSP / (atendidas + NSP). <b>Tasa combinada</b> = 100 × (NSP + anuladas con menos de 24 h o después del inicio) / (atendidas + NSP + esas anuladas).</p>
         <p><b>Cupos perdidos</b> = faltas − cupos que otra persona ocupó. <b>Contactabilidad</b> = faltas en que se habló con el paciente. <b>Reincidentes</b> = pacientes con falta en el mes que suman dos o más faltas hasta ese mes (por RUT o, si falta, por nombre).</p>
+        <p><b>Valor perdido</b> = suma del valor de las faltas cuyo cupo no se recuperó (NSP y anulaciones con menos de 24 h o después del inicio). <b>Atenciones registradas</b> = encuestas marcadas «Asistió», con su valor. Las faltas sin valor registrado no suman.</p>
         <p>La meta interna preliminar es 12 % para la tasa combinada. Si la agenda del mes no está completa, las tasas se muestran con guion.</p>
       </div>
     </div>

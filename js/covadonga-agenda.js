@@ -1,4 +1,4 @@
-import { especialidades, eventos } from './covadonga-datos.js';
+import { especialidades, eventos, esFalta } from './covadonga-datos.js';
 import { filas, estados, desdeOCR, validarFila, rutValido, telefonos, formatearRut, formatearFono } from './covadonga-filas.js';
 import { reconocer } from './covadonga-ocr.js';
 
@@ -191,7 +191,7 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
     try {data=modo()==='demo'?prueba.filter(r=>r.dia===fecha):await api('agenda/dia',{dia:fecha});}
     catch(e) {if(esperar){cargandoDia=false;render();}throw e;}
     cargandoDia=false;
-    if(modo()==='demo')for(const r of data)r.previas=prueba.filter(p=>p!==r&&p.hecha&&p.tipo!=='anticipada'&&p.dia<=r.dia&&
+    if(modo()==='demo')for(const r of data)r.previas=prueba.filter(p=>p!==r&&p.hecha&&esFalta(p.tipo)&&p.dia<=r.dia&&
       (r.rut?p.rut===r.rut:!p.rut&&normal(p.nombre)===normal(r.nombre))).length;
     if(fecha===dia()){lista=data;abierto=fecha;}
     render();actualizarSeleccion();
@@ -287,7 +287,7 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
     marcar(r,tipo){
       r.hecha=true;r.tipo=tipo;
       // La nueva falta cuenta como previa en las otras citas del mismo paciente (RUT o nombre).
-      if(tipo!=='anticipada')for(const o of lista)if(o!==r&&o.dia>=r.dia&&(r.rut?o.rut===r.rut:!o.rut&&normal(o.nombre)===normal(r.nombre)))o.previas=(o.previas||0)+1;
+      if(esFalta(tipo))for(const o of lista)if(o!==r&&o.dia>=r.dia&&(r.rut?o.rut===r.rut:!o.rut&&normal(o.nombre)===normal(r.nombre)))o.previas=(o.previas||0)+1;
       render();
     },
     cerrar(){if(desplegada){desplegada=null;render();}},

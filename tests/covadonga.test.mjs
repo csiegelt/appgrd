@@ -16,7 +16,14 @@ export const config = { APPGRD_DB_PROJECT:'appcmst', APPGRD_DB_PREFIX:'appgrd_',
   COVADONGA_CITA_KEY:'a'.repeat(64), COVADONGA_DB:'cli' };
 
 test('solo permite las opciones documentadas, sin campos personales ni números en el detalle',()=>{
-  assert.deepEqual(encuesta({...fixture,paciente:'Ficticio',rut:'data'}),fixture);
+  assert.deepEqual(encuesta({...fixture,paciente:'Ficticio',rut:'data'}),{...fixture,prestacion:null,valor:null});
+  // Asistió: sin motivo, detalle ni recuperación. Prestación y valor opcionales, en pesos.
+  assert.deepEqual(encuesta({...fixture,tipo:'asistio',prestacion:' Consulta  general ',valor:'$ 25.000'}),
+    {...fixture,tipo:'asistio',motivo:null,otro:null,recuperacion:null,prestacion:'Consulta general',valor:25000});
+  assert.equal(encuesta({...fixture,prestacion:'Ecografía 4D',valor:0}).valor,0);
+  for(const data of [{valor:'25000'},{prestacion:'x',valor:'1'},{prestacion:'Consulta',valor:'1,5'},{prestacion:'Consulta',valor:'123456789'},
+    {prestacion:'correo@ejemplo.test'},{prestacion:'Consulta',valor:{}},{prestacion:7}])
+    assert.throws(()=>encuesta({...fixture,...data}),JSON.stringify(data));
   for (const data of [{mes:'2026-13'},{cita:''},{motivo:'imaginar'},{motivo:'toString'},{motivo:'confirmo',tipo:'tardia'},
     {otro:'dato 123'},{otro:null},{edad:'-1'},{especialidad:'sin control'},{tipo:'atendida'},{recuperacion:'sí'}]) {
     assert.throws(()=>encuesta({...fixture,...data}));
@@ -41,7 +48,7 @@ test('Pareto ponderado, sin doble conteo de no respuesta, filtros, eventos por g
 });
 test('consolidado mensual automático y reincidencia por paciente',()=>{
   const eventos=[{p:1,mes:'2027-01',tipo:'nsp'},{p:1,mes:'2027-02',tipo:'tardia'},{p:2,mes:'2027-02',tipo:'nsp'},
-    {p:2,mes:'2027-02',tipo:'anticipada'},{p:3,mes:'2027-02',tipo:'nsp'},{p:3,mes:'2027-02',tipo:'nsp'}];
+    {p:2,mes:'2027-02',tipo:'anticipada'},{p:3,mes:'2027-02',tipo:'nsp'},{p:3,mes:'2027-02',tipo:'nsp'},{p:2,mes:'2027-02',tipo:'asistio'}];
   assert.deepEqual(reincidencia(eventos,'2027-02'),{pacientes:3,reincidentes:2,pct:200/3,eventos:4,concentracion:75,maximo:2});
   assert.equal(reincidencia(eventos,'2027-01').reincidentes,0);
   assert.equal(reincidencia([]).pct,null);
@@ -50,7 +57,18 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
   const [enero,febrero]=consolidar(rows,[{mes:'2027-02',n:40},{mes:'2027-03',n:0}],eventos);
   assert.deepEqual({...febrero,motivo:febrero.motivo.id},{mes:'2027-02',agendadas:40,completa:true,atendidas:32,nsp:3,tardias:1,anticipadas:4,faltas:4,
     recuperados:3,verificados:3,perdidos:1,recuperadosPct:75,contacto:75,nspPct:300/35,combinada:400/36,motivo:'agenda',
-    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75});
+    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75,asistencias:0,valorPerdido:0,valorAtendido:0,sinValor:4,prestaciones:[]});
+  // Asistencias y valor por prestación: perdido = faltas cuyo cupo no se recuperó.
+  const conValor=[{mes:'2027-04',tipo:'asistio',motivo:null,recuperacion:null,prestacion:'Consulta',n:5,valor:100000,con_valor:5},
+    {mes:'2027-04',tipo:'nsp',motivo:'agenda',recuperacion:'no',prestacion:'Consulta',n:2,valor:40000,con_valor:2},
+    {mes:'2027-04',tipo:'tardia',motivo:'agenda',recuperacion:'si',prestacion:'Ecografía',n:1,valor:50000,con_valor:1},
+    {mes:'2027-04',tipo:'nsp',motivo:'otro',recuperacion:'pendiente',prestacion:null,n:1,valor:null,con_valor:0},
+    {mes:'2027-04',tipo:'anticipada',motivo:'agenda',recuperacion:'pendiente',prestacion:'Ecografía',n:3,valor:150000,con_valor:3}];
+  const [abril]=consolidar(conValor,[{mes:'2027-04',n:12}],[]);
+  assert.deepEqual([abril.asistencias,abril.faltas,abril.atendidas,abril.valorPerdido,abril.valorAtendido,abril.sinValor,abril.completa],[5,4,5,40000,100000,1,true]);
+  assert.deepEqual(abril.prestaciones,[{nombre:'Consulta',asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},{nombre:'Ecografía',asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
+  assert.equal(analizar(conValor).total,4);
+  assert.match(hallazgos(abril).join(' '),/Las faltas sin recuperar suman \$40\.000; la mayor parte en «Consulta» \(\$40\.000\)\. 1 falta no tiene valor registrado\./);
   // Sin agenda cargada no hay denominador: las tasas quedan vacías y se pide cargarla.
   assert.equal(enero.completa,false);assert.equal(enero.combinada,null);assert.equal(enero.atendidas,null);
   assert.match(hallazgos(enero).join(' '),/No hay agenda cargada/);
@@ -58,7 +76,7 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
 });
 test('acceso publicado: contraseña aleatoria enviada como verificador y pooler que la acepta',async()=>{
   const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY',region:'sa-east-1'};
-  const instalada=args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:7,rol:true}];
+  const instalada=args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:7,rol:true,asistencia:'appgrd_covadonga_004'}];
   let sql='', guardada='';
   const r=await acceso(config,{execute:instalada,setPassword:(ref,s)=>{assert.equal(ref,project.id);sql=s;},
     probar:async url=>url.includes('@aws-1-'),guardar:url=>{guardada=url;}});
@@ -70,7 +88,7 @@ test('acceso publicado: contraseña aleatoria enviada como verificador y pooler 
   // La URL guardada es exactamente la que acepta la app publicada.
   const env={...config,COVADONGA_DB:'url',VERCEL:'1',COVADONGA_DATABASE_URL:guardada,COVADONGA_PASSWORD:'clave de prueba 2027'};
   await assert.rejects(covadongaAPI({env,json:()=>{},readJSON:async()=>({}),query:async()=>{throw Error('no');}})({method:'GET',headers:{}},{},'panel','https://app.example.test'),{status:401,code:'LOGIN'});
-  await assert.rejects(acceso(config,{execute:args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:0}]}),/db:migrate/);
+  await assert.rejects(acceso(config,{execute:args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:0,asistencia:''}]}),/db:migrate/);
 });
 test('app publicada: clave de recepción, sesión firmada y variables faltantes sin valores',async()=>{
   const url='postgresql://appgrd_covadonga_app.'+config.APPGRD_DB_REF+':'+'x'.repeat(43)+'@aws-1-sa-east-1.pooler.supabase.com:6543/postgres';
@@ -157,16 +175,16 @@ test('el destino, los estados parciales, el pin, el perfil y la revisión de arc
   const exec=(list,partial=false)=>args=>{
     if(args[0]==='projects')return list;
     assert.deepEqual(args.slice(0,5),['db','query','--linked','--project-ref',project.id]);
-    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(['001_encuesta.sql','002_agenda.sql','003_acceso.sql'][writes]));writes++;return;}
-    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes>=2,sello:writes>=2?'appgrd_covadonga_002':null,politicas:writes>=3?7:0,rol:writes>=3}
-      :{objetos:+partial,funciones:0,politicas:0}];
+    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(['001_encuesta.sql','002_agenda.sql','003_acceso.sql','004_asistencia.sql'][writes]));writes++;return;}
+    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes>=2,sello:writes>=2?'appgrd_covadonga_002':null,politicas:writes>=3?7:0,rol:writes>=3,
+      asistencia:writes>=4?'appgrd_covadonga_004':''}:{objetos:+partial,funciones:0,politicas:0,asistencia:''}];
   };
   for(const list of [[],[project,project],[{...project,name:'other'}],[{...project,status:'PAUSED'}],[{...project,id:'b'.repeat(20)}]])assert.throws(()=>run('migrate',config,exec(list)));
   assert.throws(()=>run('migrate',{...config,APPGRD_DB_REF:''},exec([project])));
   assert.throws(()=>run('migrate',config,exec([project],true)));
   assert.equal(run('check',config,exec([project])).state,'pendiente');assert.equal(writes,0);
   for(let i=0;i<2;i++)assert.equal(run('migrate',config,exec([project])).state,'instalada');
-  assert.equal(writes,3);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
+  assert.equal(writes,4);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
 });
 test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y totales',async t=>{
   const db=new PGlite();
@@ -186,6 +204,12 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   const verificador=scram('clave-sintetica-de-prueba');
   await db.exec(`alter role appgrd_covadonga_app password '${verificador}'`);
   assert.equal((await db.query("select rolpassword from pg_authid where rolname='appgrd_covadonga_app'")).rows[0].rolpassword,verificador);
+  assert.equal((await db.query(inspection)).rows[0].asistencia,'');
+  await db.exec(readFileSync('supabase/covadonga/004_asistencia.sql','utf8'));
+  assert.equal((await db.query(inspection)).rows[0].asistencia,'appgrd_covadonga_004');
+  // Asistió sin motivo ni recuperación; las demás encuestas los siguen exigiendo. El valor necesita la prestación.
+  for(const malo of [{tipo:'asistio',motivo:'agenda'},{tipo:'asistio',recuperacion:'si'},{motivo:null},{recuperacion:null},{valor:1000},{prestacion:'x'},{prestacion:'Consulta',valor:-1}])
+    await assert.rejects(db.query(statement('encuestas',{...encuesta(fixture),cita:undefined,cita_hash:'c'.repeat(64),...(malo.tipo?{motivo:null,recuperacion:null}:{}),...malo})),/violates/,JSON.stringify(malo));
   for(const role of ['anon','authenticated','service_role']){
     await db.exec('set role '+role);
     for(const query of ['select * from public.appgrd_covadonga_agenda','select * from public.appgrd_covadonga_encuestas','select * from public.appgrd_covadonga_meses',statement('panel')])await assert.rejects(db.query(query),/permission denied/);
@@ -219,6 +243,8 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal((await send('encuestas',{...fixture,otro:'555'})).status,400);
   assert.equal((await send('encuestas',fixture)).status,201);
   assert.equal((await send('encuestas',{...fixture,cita:' test-23 '})).status,409);
+  assert.equal((await send('encuestas',{...fixture,cita:'TEST-24',tipo:'asistio',prestacion:'Consulta de prueba',valor:'25.000'})).status,201);
+  assert.equal((await send('encuestas',{...fixture,cita:'TEST-25',valor:'1000'})).status,400);
   const anterior={mes:fixture.mes,atendidas:77,nsp:8,anuladas:5};
   assert.equal((await send('meses',anterior)).status,201);
   assert.equal((await send('meses',{...anterior,nsp:9})).status,409);
@@ -227,6 +253,8 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   const panel=await (await send('panel')).json();
   assert.equal(panel.meses.length,1);assert.equal(panel.meses[0].nsp,9);
   assert.equal(panel.encuestas[0].n,1);
+  assert.deepEqual(panel.encuestas.find(r=>r.tipo==='asistio'),{mes:fixture.mes,tipo:'asistio',edad:fixture.edad,especialidad:fixture.especialidad,
+    motivo:null,recuperacion:null,prestacion:'Consulta de prueba',n:1,valor:25000,con_valor:1});
   assert.ok(!JSON.stringify(panel).includes(fixture.otro)&&!('cita_hash' in panel.encuestas[0]));
   const id='AG-2027-01-01-A-0810', mismo={...registro,cita:id+'-ABCDEF'};
   for(const rows of [[],[mismo,mismo],[{...registro,rut:'111'}],[registro,{...registro,dia:'2027-01-02'}]])
@@ -280,6 +308,7 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
     assert.ok((await result(statement('resumen',{dias:[]}))).panel.encuestas.length>0);
     assert.equal((await result(statement('agenda/dia',{dia_hash:'f'.repeat(64)}))).dia.length,0);
     assert.equal(await result(statement('encuestas',{...encuesta(fixture),cita:undefined,cita_hash:'e'.repeat(64)})),true);
+    assert.equal(await result(statement('encuestas',{...encuesta({...fixture,tipo:'asistio',prestacion:'Control',valor:'15000'}),cita:undefined,cita_hash:'b'.repeat(64)})),true);
     assert.equal(await result(statement('agenda/guardar',[{cita_hash:'d'.repeat(64),dia_hash:'d'.repeat(64),cifrado:'A'.repeat(60)}])),1);
     assert.equal(await result(statement('meses',{mes:'2027-03',atendidas:1,nsp:1,anuladas:1})),true);
     for(const prohibida of ['delete from public.appgrd_covadonga_agenda','update public.appgrd_covadonga_encuestas set mes=mes',

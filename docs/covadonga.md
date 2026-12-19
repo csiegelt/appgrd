@@ -66,6 +66,13 @@ registra únicamente en la encuesta.
    usa una categoría breve sin datos personales, clínicos ni contacto. Guarda y
    espera la confirmación: la tarjeta muestra el estado final registrado y no
    admite una segunda encuesta. Una llamada sin respuesta se cuenta una vez.
+   Si el paciente **asistió**, elige «Asistió» en Estado final (viene marcado si
+   Medilink dice «Atendido»): no se piden motivo ni recuperación del cupo y no
+   cuenta como falta ni para la reincidencia.
+   En cualquier estado puedes registrar la **prestación** y su **valor** en pesos
+   (opcionales). El valor se agrupa con puntos al escribir; al elegir una
+   prestación ya usada se propone su valor promedio. No escribas datos del
+   paciente en la prestación.
 9. **Limpiar pantalla** solo descarta los datos de la pestaña; lo guardado se conserva.
 
 ## Lectura del panel
@@ -101,6 +108,11 @@ consultar Supabase.
 - **Contactabilidad** = faltas en que se habló con el paciente (excluye
   «No contesta» y «Teléfono erróneo»).
 - **Motivo principal**: primer motivo del Pareto del mes, con una acción sugerida.
+- **Valor perdido**: suma del valor de las faltas cuyo cupo no se recuperó. Indica
+  cuántas faltas tienen valor registrado; las que no lo tienen no suman.
+- **Atenciones registradas**: encuestas «Asistió» y el valor de esas prestaciones.
+- **Prestaciones del mes**: tabla con asistencias, faltas, valor atendido y valor
+  perdido por prestación, ordenada por valor perdido.
 
 Cada indicador muestra la variación frente al mes anterior con flecha (▲ ▼) y
 texto, en verde si mejora y en rojo si empeora. **Lectura para decidir** resume
@@ -130,8 +142,10 @@ Servidor Node local en 127.0.0.1 y base remota Supabase. Usa `npm start`.
 La CLI oficial de Supabase instalada en el proyecto necesita una sesión con acceso
 al proyecto. `npx supabase login` la inicia. `npm run db:check` solo consulta el
 catálogo. `npm run db:migrate` comprueba el nombre y la referencia de destino.
-Instala el esquema de encuestas 001 si está libre y agrega la agenda 002 si
-falta. Verifica cada paso y conserva esquemas incompatibles para revisión.
+Instala el esquema de encuestas 001 si está libre y agrega, si faltan, la
+agenda 002, el usuario limitado 003 y la asistencia con prestación y valor 004.
+La 004 es compatible con la versión anterior de la app: sus columnas son
+opcionales y el panel solo agrega campos. Verifica cada paso y conserva esquemas incompatibles para revisión.
 Los scripts están separados del historial del aula. Iniciar la app no migra la base.
 
 El `.env` ignorado contiene `APPGRD_DB_PROJECT=appcmst`, `APPGRD_DB_PREFIX=appgrd_`,
@@ -217,7 +231,9 @@ recepción con sesión firmada (alterada, de otra dirección o de otra clave se
 rechaza) y que los avisos de configuración no muestren valores, reintentos sin duplicar, pacientes repetidos, citas
 atendidas, recuperación por día con el estado final de la encuesta, vinculación
 de la encuesta, reincidencia por RUT entre citas, conteo de citas por mes con
-índices de día, consolidado mensual, formato de RUT y teléfono, y rechazo de
+índices de día, consolidado mensual, formato de RUT y teléfono, la encuesta «Asistió» sin motivo ni recuperación,
+la prestación con valor (validación, restricciones de la migración 004 y totales
+del panel), y rechazo de
 filas con índices alterados o contenido cifrado intercambiado.
 
 En Edge se comprueba que la página se conecta sola, sin clave, y que pegar una

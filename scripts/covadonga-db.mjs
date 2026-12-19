@@ -10,6 +10,7 @@ const workdir = resolve(root, '.local/appcmst/cli');
 const migration = resolve(root, 'supabase/covadonga/001_encuesta.sql');
 const agendaMigration = resolve(root, 'supabase/covadonga/002_agenda.sql');
 const accessMigration = resolve(root, 'supabase/covadonga/003_acceso.sql');
+const attendanceMigration = resolve(root, 'supabase/covadonga/004_asistencia.sql');
 export const rolApp = 'appgrd_covadonga_app';
 export const inspection = `select
   to_regclass('public.appgrd_covadonga_agenda') is not null as agenda,
@@ -22,7 +23,9 @@ export const inspection = `select
   obj_description(to_regprocedure('public.appgrd_covadonga_panel()'),'pg_proc') as version,
   (select count(*) from pg_policy where starts_with(polname,'appgrd_covadonga_app_'))::int as politicas,
   exists(select from pg_roles where rolname='appgrd_covadonga_app' and rolcanlogin and not rolsuper
-    and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication) as rol`;
+    and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication) as rol,
+  coalesce((select col_description(attrelid,attnum) from pg_attribute where attrelid=to_regclass('public.appgrd_covadonga_encuestas')
+    and attname='valor' and not attisdropped),'') as asistencia`;
 
 function options() {
   // La CLI usa su sesión oficial. No heredar overrides de proyecto, URL, claves ni credenciales del servidor.
@@ -130,10 +133,13 @@ export function run(action, env, execute = cli) {
     const [row] = execute([...target,inspection]);
     if (row?.protegidas === 2 && row.version === 'appgrd_covadonga_001' && row.funciones === 1) {
       if (row.agenda===true && row.sello==='appgrd_covadonga_002') {
-        if (row.politicas === 7 && row.rol === true) return 'instalada';
-        if (row.politicas === 0) return 'acceso pendiente';
+        if (row.politicas === 7 && row.rol === true) {
+          if (row.asistencia === 'appgrd_covadonga_004') return 'instalada';
+          if (row.asistencia === '') return 'asistencia pendiente';
+        }
+        if (row.politicas === 0 && row.asistencia === '') return 'acceso pendiente';
       }
-      if (row.agenda===false && row.sello===null && row.politicas===0) return 'agenda pendiente';
+      if (row.agenda===false && row.sello===null && row.politicas===0 && row.asistencia==='') return 'agenda pendiente';
     }
     if (row?.objetos === 0 && row.funciones === 0) return 'pendiente';
     throw Error('Existen objetos de Covadonga con un esquema diferente. Se conserva todo.');
@@ -151,6 +157,10 @@ export function run(action, env, execute = cli) {
     }
     if(state==='acceso pendiente'){
       execute([...target,'--file',accessMigration]);
+      state=status();
+    }
+    if(state==='asistencia pendiente'){
+      execute([...target,'--file',attendanceMigration]);
       state=status();
     }
     if (state !== 'instalada') throw Error('No se pudo verificar la instalación.');
