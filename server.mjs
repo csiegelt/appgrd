@@ -13,6 +13,7 @@ import { validateGeneratedMaterial } from './lib/material.mjs';
 import { sessionTokens } from './lib/session-token.mjs';
 import { validateGeneratedExam, examReviewPayload, examSize } from './lib/exam.mjs';
 import { validateGeneratedProjectDraft } from './lib/proyecto-borrador.mjs';
+import { covadongaAPI, ocrAsset } from './lib/covadonga.mjs';
 export { collectResponse, tutorPayload } from './lib/tutor.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -53,8 +54,9 @@ export function serverConfig(env = process.env) {
   return { host, apiKey, model, password, origin, vercel, showUsage };
 }
 
-export async function createApp({ env = process.env, fetchImpl = fetch, usageFile = env.VERCEL === '1' ? null : resolve(ROOT, '.local', 'api-usage.json') } = {}) {
+export async function createApp({ env = process.env, fetchImpl = fetch, covadongaQuery, usageFile = env.VERCEL === '1' ? null : resolve(ROOT, '.local', 'api-usage.json') } = {}) {
   const config = serverConfig(env), sessions = new Map();
+  const covadonga = covadongaAPI({ env, query:covadongaQuery, json, readJSON });
   const meter = await createUsageMeter({ file: usageFile, apiKey: config.apiKey, model: config.model });
   const tokens = config.vercel && config.password ? sessionTokens({ secret: config.password, origin: config.origin }) : null;
   const revoked = new Map();
@@ -107,6 +109,16 @@ export async function createApp({ env = process.env, fetchImpl = fetch, usageFil
     if (req.method === 'POST' && req.headers.origin !== requestOrigin) { json(res, 403, { error: 'Origen no autorizado.' }); return; }
     try {
       const url = new URL(req.url, origin);
+      if (req.method === 'GET' && url.pathname.startsWith('/api/covadonga/ocr/')) {
+        const {type, content} = await ocrAsset(ROOT, url.pathname.slice('/api/covadonga/ocr/'.length));
+        res.writeHead(200, {'Content-Type': type, 'Cache-Control':'private, max-age=86400'});
+        res.end(content);
+        return;
+      }
+      if (url.pathname.startsWith('/api/covadonga/')) {
+        await covadonga(req, res, url.pathname.slice('/api/covadonga/'.length), requestOrigin);
+        return;
+      }
       if (url.pathname.startsWith('/api/')) {
         const s = session(req, res);
         if (url.pathname === '/api/session' && req.method === 'GET') {
@@ -216,6 +228,7 @@ export async function startServer(port = Number(process.env.PORT || 8787), optio
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try { loadEnvFile(resolve(ROOT, '.env')); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+  try { loadEnvFile(resolve(ROOT, '.local/appcmst/.env')); } catch (err) { if (err.code !== 'ENOENT') throw err; }
   try {
     const server = await startServer();
     console.log('appGRD: ' + (process.env.APP_ORIGIN || 'http://127.0.0.1:' + server.address().port));

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; worker-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Covadonga · Seguimiento de citas</title>
+  <link rel="stylesheet" href="../../css/covadonga.css">
+  <script type="module" src="../../js/covadonga.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap head">
+    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="currentColor"/><path d="M7 21h8l4-10 4 18 4-8h6" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/></svg>Covadonga</div>
+    <nav aria-label="Seguimiento de citas">
+      <button data-go="agenda"><svg><use href="#i-calendar"/></svg>Agenda</button>
+      <button data-go="registro" aria-current="page"><svg><use href="#i-survey"/></svg>Encuesta</button>
+      <button data-go="indicadores"><svg><use href="#i-chart"/></svg>Indicadores</button>
+      <button data-go="medilink">Medilink</button>
+    </nav>
+    <a class="back" href="../proyecto/index.html">← Proyecto</a>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div><div class="eyebrow">Centro médico · Recepción</div><h1 id="titulo">Seguimiento de citas</h1><p id="bajada">Registra una encuesta por cita, aunque no hayas logrado contacto.</p></div>
+    <div class="tools"><span id="estado">Comprobando acceso…</span><button class="outline" id="salir" hidden>Salir</button></div>
+  </div>
+  <div id="acceso" class="notice" hidden>
+    <div><strong id="acceso-titulo">Acceso del equipo</strong><p id="acceso-texto">Ingresa para consultar y registrar en Supabase.</p></div>
+    <form id="login"><label><span class="sr">Clave de recepción</span><input name="password" type="password" autocomplete="current-password" required placeholder="Clave de recepción"></label><button>Ingresar</button></form>
+    <button class="outline" id="demo">Probar con ejemplos</button>
+  </div>
+  <div class="notice trial" id="aviso-demo" hidden>Modo de prueba con datos ficticios. Los cambios se pierden al salir. No ingreses datos reales.</div>
+  <div role="status" id="mensaje" tabindex="-1"></div>
+  <section id="agenda" hidden aria-label="Agenda de recepción">
+    <div class="columns">
+      <div class="card">
+        <h2>Importar una agenda</h2>
+        <p>Pega la tabla completa de Medilink, desde Hora hasta Situación. Usa una agenda por día y box. El lector omite las líneas de RUT y teléfono.</p>
+        <div class="pair">
+          <label>Día de las citas<input id="dia" type="date" required min="2000-01-01" max="2099-12-31"></label>
+          <label>Agenda o box<input id="box" maxlength="12" placeholder="Ej. BOX2" pattern="[A-Za-z0-9]{1,12}" required></label>
+        </div>
+        <label>Especialidad de la agenda<select id="especialidad-agenda" required></select></label>
+        <div id="pegar" tabindex="0">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15v5h14v-5M12 16V3m-5 5 5-5 5 5"/></svg>
+          <strong>Pega la captura con Ctrl + V</strong>
+          <span>o arrastra una imagen PNG o JPG</span>
+          <button class="outline" id="elegir">Elegir imagen</button>
+          <input id="archivo" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+        <div id="ocr" role="status"></div>
+        <label>Revisar hora, nombre y estado<textarea id="texto" rows="5" autocomplete="off" spellcheck="false" placeholder="09:00 Nombre Apellido | No asiste&#10;09:30 Nombre Apellido | Anulada"></textarea></label>
+        <p>Verifica las filas y corrige errores antes de agregar. Se excluyen las atendidas. Puedes escribir o pegar una fila por línea.</p>
+        <button id="crear">Agregar a la lista</button>
+      </div>
+      <div class="card">
+        <div class="row"><h2>Pacientes de la agenda</h2><button class="plain" id="vaciar">Vaciar lista</button></div>
+        <p>Los nombres y la imagen se quedan en esta pestaña. Al recargarla, salir o cerrarla se pierde la lista.</p>
+        <label>Buscar paciente<input id="buscar" type="search" autocomplete="off" placeholder="Nombre, hora o box"></label>
+        <div id="lista"></div>
+      </div>
+    </div>
+  </section>
+  <section id="registro" aria-label="Encuesta de recepción">
+    <div class="row picked"><span id="paciente">Registro manual</span><button id="elegir-paciente" data-go="agenda" class="plain">Seleccionar de la agenda →</button><button id="desvincular" class="plain" hidden>Quitar selección</button></div>
+    <form id="encuesta" autocomplete="off">
+      <div class="columns">
+        <div class="left">
+          <fieldset class="card"><legend class="sr">Datos de la cita</legend>
+            <h2><span class="step">1</span>Datos de la cita</h2>
+            <div class="pair">
+              <label>Código de cita<input name="cita" placeholder="ID de Medilink" maxlength="64" required></label>
+              <label>Mes de la cita<input type="month" name="mes" required min="2000-01" max="2099-12"></label>
+            </div>
+            <label>Estado final<select name="tipo" required></select></label>
+            <p class="sub" id="criterio"></p>
+            <div class="pair">
+              <label>Edad en años<select name="edad" required></select></label>
+              <label>Especialidad<select name="especialidad" required></select></label>
+            </div>
+            <p class="hint">Usa solo el código de la cita. Omite nombres, RUT, teléfonos y antecedentes clínicos.</p>
+          </fieldset>
+          <fieldset class="card"><legend class="sr">Recuperación del cupo</legend>
+            <h2><span class="step">2</span>¿Se recuperó el cupo?</h2>
+            <p>Verifica en la agenda si otra persona fue atendida en ese horario.</p>
+            <div id="recuperacion" class="chips"></div>
+          </fieldset>
+        </div>
+        <fieldset class="card reasons"><legend class="sr">Motivo principal</legend>
+          <h2><span class="step">3</span>Motivo principal</h2>
+          <p>Elige una opción según la llamada o la revisión de la agenda.</p>
+          <div id="motivos"></div>
+          <label id="detalle" hidden>Otro motivo, sin datos personales<input name="otro" maxlength="80" placeholder="Ej. Dificultad de transporte"></label>
+        </fieldset>
+      </div>
+      <div class="actions"><button type="reset" class="plain">Limpiar formulario</button><button id="guardar" disabled>Guardar encuesta →</button></div>
+    </form>
+  </section>
+  <section id="indicadores" hidden aria-label="Indicadores">
+    <div class="filters card">
+      <label>Mes de la cita<select id="periodo"></select></label>
+      <label>Evento<select id="tipo"></select></label>
+      <label>Edad<select id="edad"></select></label>
+      <label>Especialidad<select id="especialidad"></select></label>
+      <button class="plain" id="limpiar">Restablecer</button>
+      <button class="outline" id="actualizar">Actualizar</button>
+      <button id="exportar">Descargar CSV</button>
+    </div>
+    <div id="resumen"></div>
+    <div class="card">
+      <div class="row"><h2>Pareto de motivos</h2><label class="check"><input type="checkbox" id="incluir"> Incluir llamadas sin respuesta y rechazos</label></div>
+      <p id="base"></p><div id="pareto"></div>
+    </div>
+    <div class="split"><div class="card"><h2>Eventos por edad</h2><div id="por-edad"></div></div><div class="card"><h2>Eventos por especialidad</h2><div id="por-especialidad"></div></div></div>
+    <div class="card"><div class="row"><h2>Tasas de Medilink</h2><button class="plain" data-go="medilink">Registrar totales →</button></div>
+      <p>Solo se aplica el filtro de mes. Las tasas usan todas las citas del reporte de ese período.</p><div id="tasas"></div>
+    </div>
+  </section>
+  <section id="medilink" hidden aria-label="Totales mensuales">
+    <div class="columns">
+      <form class="card" id="cierre">
+        <h2>Totales del mes</h2>
+        <p>Conserva el último estado de cada cita única en Medilink.</p>
+        <label>Mes de la cita<input type="month" min="2000-01" max="2099-12" name="mes" required></label>
+        <label>Atendidas<input type="number" min="0" max="9999999" name="atendidas" required></label>
+        <label>No asistió (NSP)<input type="number" min="0" max="9999999" name="nsp" required></label>
+        <label>Anuladas con menos de 24 h o después del inicio<input type="number" min="0" max="9999999" name="anuladas" required></label>
+        <p class="hint">Excluye anulaciones con 24 h o más, cambios de fecha y otros estados.</p>
+        <button id="mensual" disabled>Guardar mes</button>
+      </form>
+      <div class="card"><h2>Evolución mensual</h2>
+        <p>Selecciona un mes para revisar o corregir sus totales.</p>
+        <div id="historico"></div>
+        <div class="calculations">
+          <h3>Cómo se calculan las tasas</h3>
+          <p><b>NSP</b> = 100 × NSP / (atendidas + NSP).</p>
+          <p><b>Combinada</b> = 100 × (NSP + anuladas incluidas) / (atendidas + NSP + anuladas incluidas).</p>
+          <p>La meta interna preliminar del proyecto es 12 % para la tasa combinada. No equivale a pérdida de capacidad confirmada.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <footer>Proyecto Covadonga · Seguimiento mensual de inasistencias y anulaciones</footer>
+</main>
+<svg width="0" height="0" aria-hidden="true">
+  <symbol id="i-survey" viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h4"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6 16v-5m6 5V4m6 12V8"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M4 6h16v14H4zM8 3v5m8-5v5M4 11h16"/></symbol>
+</svg>
+</body>
+</html>

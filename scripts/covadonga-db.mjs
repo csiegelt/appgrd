@@ -1,0 +1,99 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { loadEnvFile } from 'node:process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const workdir = resolve(root, '.local/appcmst/cli');
+const migration = resolve(root, 'supabase/covadonga/001_encuesta.sql');
+export const inspection = `select
+  (select count(*) from pg_class where relnamespace='public'::regnamespace and relname in
+    ('appgrd_covadonga_encuestas','appgrd_covadonga_meses') and relkind='r' and relrowsecurity)::int as protegidas,
+  (select count(*) from pg_class where relnamespace='public'::regnamespace and starts_with(relname,'appgrd_covadonga_'))::int as objetos,
+  (select count(*) from pg_proc where pronamespace='public'::regnamespace and starts_with(proname,'appgrd_covadonga_'))::int as funciones,
+  obj_description(to_regprocedure('public.appgrd_covadonga_panel()'),'pg_proc') as version`;
+
+function options() {
+  // La CLI usa su sesión oficial. No heredar overrides de proyecto, URL, claves ni credenciales del servidor.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+    /^(path|systemroot|windir|home|userprofile|appdata|localappdata|temp|tmp|lang|homedrive|homepath|xdg_config_home)$/i.test(k)));
+  mkdirSync(workdir, { recursive:true });
+  return {cwd:workdir, encoding:'utf8', env:{...env,DO_NOT_TRACK:'1'}, windowsHide:true};
+}
+const command = args => [resolve(root,'node_modules/supabase/dist/supabase.js'),
+  ...args, '--workdir',workdir,'--agent','no','-o','json'];
+
+// El proceso local usa la sesión de la CLI. Solo sentencias fijas y datos JSON
+// codificados como literal base64, enviados por stdin, nunca en argv o archivos.
+export function statement(action, row) {
+  if (action === 'panel') return 'select public.appgrd_covadonga_panel() as result';
+  const literal = Buffer.from(JSON.stringify(row)).toString('base64');
+  const payload = "convert_from(decode('" + literal + "','base64'),'UTF8')::jsonb";
+  const insert = action === 'encuestas'
+    ? 'insert into public.appgrd_covadonga_encuestas select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,' + payload + ') on conflict (cita_hash) do nothing'
+    : action === 'meses'
+    ? 'insert into public.appgrd_covadonga_meses as prev select * from jsonb_populate_record(null::public.appgrd_covadonga_meses,' + payload + ') on conflict (mes) do update set atendidas=excluded.atendidas,nsp=excluded.nsp,anuladas=excluded.anuladas where to_jsonb(prev) = (' + payload + " -> 'anterior')"
+    : null;
+  if (!insert) throw Error('Operación no admitida.');
+  return 'with written as (' + insert + ' returning 1) select exists(select 1 from written) as result';
+}
+export function queryCloud(ref, sql) {
+  if (!/^[a-z]{20}$/.test(ref)) throw Error('Proyecto no válido.');
+  return new Promise((done,fail) => {
+    const child = execFile(process.execPath,command(['db','query','--linked','--project-ref',ref]),
+      {...options(),timeout:18000,maxBuffer:8*1024*1024},(error,stdout)=>{
+        if(error) return fail(Error('Supabase no disponible.'));
+        try { done(JSON.parse(stdout)[0].result); } catch { fail(Error('Respuesta no válida.')); }
+      });
+    child.stdin.on('error',fail);
+    child.stdin.end(sql);
+  });
+}
+
+function cli(args) {
+  try {
+    const output = execFileSync(process.execPath,command(args), {
+      ...options(), stdio:['ignore','pipe','pipe'], timeout:60000
+    });
+    if (args.includes('--file')) return;
+    const data = JSON.parse(output);
+    return data.rows ?? data;
+  } catch {
+    throw Error(args[0] === 'projects' ? 'Sin acceso a Supabase Cloud. Inicia sesión con npx supabase login y comprueba la red.' :
+      'No se confirmó la operación en appcmst. Comprueba acceso y estado con npm run db:check.');
+  }
+}
+
+export function run(action, env, execute = cli) {
+  if (!['check','migrate'].includes(action) || env.APPGRD_DB_PROJECT !== 'appcmst' || env.APPGRD_DB_PREFIX !== 'appgrd_')
+    throw Error('Se requiere el perfil appcmst de appGRD.');
+  const projects = execute(['projects','list']).filter(p => p.name === 'appcmst' && (!env.APPGRD_DB_REF || p.id === env.APPGRD_DB_REF));
+  const project = projects[0];
+  if (projects.length !== 1 || !/^[a-z]{20}$/.test(project.id) || project.status !== 'ACTIVE_HEALTHY')
+    throw Error('No se identificó un único proyecto appcmst activo. Verifica APPGRD_DB_REF y la cuenta.');
+  const target = ['db','query','--linked','--project-ref',project.id];
+  function status() {
+    const [row] = execute([...target,inspection]);
+    if (row?.protegidas === 2 && row.version === 'appgrd_covadonga_001' && row.funciones === 1) return 'instalada';
+    if (row?.objetos === 0 && row.funciones === 0) return 'pendiente';
+    throw Error('Existen objetos de Covadonga con un esquema diferente. Se conserva todo.');
+  }
+  let state = status();
+  if (action === 'migrate' && state === 'pendiente') {
+    if (env.APPGRD_DB_REF !== project.id) throw Error('Fija APPGRD_DB_REF en .env con la referencia mostrada por npm run db:check.');
+    execute([...target,'--file',migration]);
+    state = status();
+    if (state !== 'instalada') throw Error('No se pudo verificar la instalación.');
+  }
+  return { project:project.name, ref:project.id, state };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    if (process.argv.length !== 3) throw Error('Usa npm run db:check o npm run db:migrate sin argumentos.');
+    loadEnvFile(resolve(root,'.env'));
+    const result = run(process.argv[2],process.env);
+    console.log(`${result.project} (${result.ref}) · Migración Covadonga ${result.state}.`);
+  } catch (e) { console.error(e.message); process.exitCode = 1; }
+}

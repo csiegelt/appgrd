@@ -1,0 +1,55 @@
+{
+  "id": "covadonga-encuesta",
+  "base_sha": "7b5e2c40c96d2c5687ddec2c2f5e90a0fa0f982e",
+  "objective": "Crear un módulo independiente de recepción para Proyecto en la rama feature/covadonga-encuesta basada en main. Registrar en Supabase Cloud las anulaciones e inasistencias y calcular indicadores. Facilitar la selección de pacientes a partir de capturas de agenda mediante OCR en el navegador.",
+  "scope": [
+    "Solicitud posterior y distinta del hotfix y del aula. El usuario pidió instalar y configurar Supabase remoto para desarrollo. Solo el perfil local conectado al proyecto appcmst, tablas appgrd_covadonga_ y migración mediante npm run db:migrate.",
+    "Una encuesta por cita, catálogo de diez opciones visibles (dos textos de llamada no contestada unificados), tramo etario, especialidad y recuperación verificada. Tasas sobre totales independientes de Medilink. Pareto y CSV agregados.",
+    "Tabla de agenda con filas multilínea. Preservar nombres solo en memoria de la pestaña para elegir una cita y solicitar revisión humana. Usar fecha, código de agenda y hora si no figura un identificador de cita.",
+    "Adaptar exclusivamente la rama de esta tarea y autorizar la ruta exacta supabase/.gitignore en el paquete de revisión para ignorar el estado privado de CLI. Conservar las ramas anteriores."
+  ],
+  "restrictions": [
+    "Sin push, merge, despliegue, importación de datos reales, reseteos, limpieza ni cambios en otros proyectos. No aportar documentos, imágenes, datos de pacientes, configuración privada o credenciales al revisor.",
+    "Revisar únicamente código y pruebas sintéticas. El perfil de desarrollo usa la sesión oficial CLI en el equipo local. El acceso de recepción es independiente del tutor. El alcance no incluye publicación, cuentas separadas, automatización del acceso a Medilink o funciones del aula."
+  ],
+  "previous_findings": [],
+  "files": [
+    "AGENTS.md",
+    "docs/ai/tasks/covadonga-encuesta.json",
+    "docs/covadonga.md",
+    "css/covadonga.css",
+    "js/covadonga-agenda.js",
+    "js/covadonga-datos.js",
+    "js/covadonga.js",
+    "js/estudio.js",
+    "lib/covadonga.mjs",
+    "lib/errors.mjs",
+    "lib/session-token.mjs",
+    "manual/covadonga/index.html",
+    "manual/proyecto/index.html",
+    "package.json",
+    "package-lock.json",
+    "server.mjs",
+    "scripts/ai/review-claude.mjs",
+    "scripts/ai/review-core.mjs",
+    "scripts/covadonga-db.mjs",
+    "scripts/covadonga-ocr.mjs",
+    "supabase/.gitignore",
+    "supabase/covadonga/001_encuesta.sql",
+    "tests/covadonga-ui.test.mjs",
+    "tests/covadonga.test.mjs",
+    "tests/ai-review.test.mjs",
+    "tests/server.test.mjs",
+    "tests/proyecto.test.mjs"
+  ],
+  "diff_only_files": [
+    "js/estudio.js"
+  ],
+  "tests": [
+    "tests/covadonga.test.mjs",
+    "tests/covadonga-ui.test.mjs",
+    "tests/server.test.mjs",
+    "tests/proyecto.test.mjs",
+    "tests/ai-review.test.mjs"
+  ]
+}

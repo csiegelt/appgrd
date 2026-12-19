@@ -62,7 +62,7 @@ export function watchReviewTree(root, changed) {
 export function safePath(file) {
   return typeof file === 'string' && (!file.includes('..') || file === 'api/[...path].mjs') && !file.includes('\\') && !file.startsWith('/') && !file.includes(':') &&
     !/(^|\/)(\.env[^/]*|\.git|\.local|\.claude|\.aws|node_modules|datos|credentials?)(\/|$)/i.test(file) &&
-    !/\.(pem|key|pfx|csv|xlsx|pdf|zip|sqlite|db)$/i.test(file) && (/\.(mjs|cjs|js|json|md|toml|html|css|sql)$/.test(file) || file==='scripts/local/acceptance.Dockerfile');
+    !/\.(pem|key|pfx|csv|xlsx|pdf|zip|sqlite|db)$/i.test(file) && (/\.(mjs|cjs|js|json|md|toml|html|css|sql)$/.test(file) || file==='scripts/local/acceptance.Dockerfile' || file==='supabase/.gitignore');
 }
 export function assertNoSecrets(text) {
   if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:sk-ant-|sk-proj-|sb_secret_)[A-Za-z0-9_-]{16,}|\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.|postgres(?:ql)?:\/\/[^\s:'"]+:[^\s@'"]+@/i.test(text)) throw Error('Paquete rechazado por posible secreto. Revisar localmente; no se envió.');
