@@ -88,3 +88,85 @@ export function analizar(rows, f = {}) {
     recuperados: contar('recuperacion','si'), verificados: total(lista) - contar('recuperacion','pendiente'),
     edades: distribucion('edad'), especialidades: distribucion('especialidad'), base: n, pareto };
 }
+
+// Reincidencia: eventos {p, mes, tipo} con un identificador de paciente opaco por respuesta.
+// Cuenta pacientes con falta (NSP o anulación tardía o posterior) en el período y, entre ellos,
+// quienes suman dos o más faltas hasta ese mes. Las anulaciones con 24 h o más no cuentan.
+export function reincidencia(lista = [], mes = '') {
+  const faltas = lista.filter(e => e.tipo !== 'anticipada' && (!mes || e.mes <= mes));
+  const pacientes = new Map();
+  for (const e of faltas) {
+    const p = pacientes.get(e.p) || { total: 0, periodo: 0 };
+    p.total++; if (!mes || e.mes === mes) p.periodo++;
+    pacientes.set(e.p, p);
+  }
+  const conFalta = [...pacientes.values()].filter(p => p.periodo);
+  const reincidentes = conFalta.filter(p => p.total >= 2);
+  const eventos = conFalta.reduce((n, p) => n + p.periodo, 0);
+  const deReincidentes = reincidentes.reduce((n, p) => n + p.periodo, 0);
+  return { pacientes: conFalta.length, reincidentes: reincidentes.length, pct: porcentaje(reincidentes.length, conFalta.length),
+    eventos, concentracion: porcentaje(deReincidentes, eventos), maximo: Math.max(0, ...conFalta.map(p => p.total)) };
+}
+
+// Consolidado mensual automático, sin totales manuales. Citas = filas cargadas en la agenda del
+// mes. Atendidas (estimadas) = citas sin encuesta, porque el estado final solo existe en la encuesta.
+export const meta = 12;
+const sinContactoReal = ['no_contesta', 'contacto'];
+export function consolidar(encuestas = [], citas = [], eventosPaciente = []) {
+  const meses = [...new Set([...encuestas.map(r => r.mes), ...citas.filter(c => c.n > 0).map(c => c.mes)])].sort();
+  return meses.map(mes => {
+    const del = encuestas.filter(r => r.mes === mes);
+    const suma = f => del.filter(f).reduce((n, r) => n + r.n, 0);
+    const nsp = suma(r => r.tipo === 'nsp'), tardias = suma(r => r.tipo === 'tardia' || r.tipo === 'posterior');
+    const anticipadas = suma(r => r.tipo === 'anticipada'), faltas = nsp + tardias;
+    const agendadas = citas.find(c => c.mes === mes)?.n || 0;
+    const completa = agendadas > 0 && agendadas >= faltas + anticipadas;
+    const atendidas = completa ? agendadas - faltas - anticipadas : null;
+    const t = completa ? tasas([{ atendidas, nsp, anuladas: tardias }]) : { nspPct: null, combinada: null };
+    const recuperados = suma(r => r.tipo !== 'anticipada' && r.recuperacion === 'si');
+    const verificados = suma(r => r.tipo !== 'anticipada' && r.recuperacion !== 'pendiente');
+    const contactadas = suma(r => r.tipo !== 'anticipada' && !sinContactoReal.includes(r.motivo));
+    const a = analizar(encuestas, { mes });
+    const r = reincidencia(eventosPaciente, mes);
+    return { mes, agendadas, completa, atendidas, nsp, tardias, anticipadas, faltas, recuperados, verificados,
+      perdidos: faltas - recuperados, recuperadosPct: porcentaje(recuperados, faltas), contacto: porcentaje(contactadas, faltas),
+      nspPct: t.nspPct, combinada: t.combinada, motivo: a.pareto[0] || null,
+      pacientes: r.pacientes, reincidentes: r.reincidentes, reincidenciaPct: r.pct, concentracion: r.concentracion };
+  });
+}
+
+// Acción sugerida por motivo principal, para la lectura del consolidado.
+export const acciones = {
+  contacto: 'Actualiza el teléfono en la ficha al agendar.',
+  no_contesta: 'Prueba otro horario de llamada o un mensaje el día anterior.',
+  fonasa: 'Verifica el convenio del profesional al agendar.',
+  duplicada: 'Revisa horas duplicadas antes de confirmar.',
+  anticipacion: 'Agrega un recordatorio cuando la reserva supera 14 días.',
+  reincidente: 'Confirma dos veces a pacientes con faltas previas.',
+  agenda: 'Reduce los cambios y bloqueos de agenda del centro.',
+  confirmo: 'Refuerza el recordatorio el mismo día de la cita.',
+  otro: 'Revisa las categorías escritas en «Otro motivo».'
+};
+const fmt = n => n.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nombreMes = m => { const [y, n] = m.split('-').map(Number); return new Date(y, n - 1, 1).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }); };
+// Hallazgos breves y accionables a partir del mes elegido y el anterior.
+export function hallazgos(m, previo) {
+  if (!m) return [];
+  const out = [];
+  if (!m.completa) out.push(m.agendadas ? 'La agenda cargada tiene menos citas que encuestas: carga la agenda completa del mes para confiar en las tasas.'
+    : 'No hay agenda cargada este mes: las tasas aparecen al pegar las citas del día en Agenda.');
+  if (m.combinada !== null) {
+    const d = m.combinada - meta;
+    out.push(d > 0 ? `La tasa combinada (${fmt(m.combinada)} %) supera la meta de ${meta} % en ${fmt(d)} pp: prioriza confirmar las citas por teléfono el día anterior.`
+      : `La tasa combinada (${fmt(m.combinada)} %) está dentro de la meta de ${meta} %.`);
+    if (previo?.combinada != null) {
+      const v = m.combinada - previo.combinada;
+      if (Math.abs(v) >= 0.05) out.push(`Frente a ${nombreMes(previo.mes)}, la tasa combinada ${v > 0 ? 'subió' : 'bajó'} ${fmt(Math.abs(v))} pp.`);
+    }
+  }
+  if (m.motivo) out.push(`El motivo más frecuente es «${m.motivo.nombre}» (${fmt(m.motivo.parte)} % de las faltas con motivo). ${acciones[m.motivo.id] || ''}`.trim());
+  if (m.reincidentes) out.push(`${m.reincidentes} ${m.reincidentes === 1 ? 'paciente reincide' : 'pacientes reinciden'} y ${m.reincidentes === 1 ? 'concentra' : 'concentran'} el ${fmt(m.concentracion)} % de las faltas del mes.`);
+  if (m.faltas && m.verificados) out.push(`Se recuperó el ${fmt(m.recuperadosPct)} % de los cupos perdidos (${m.recuperados} de ${m.faltas}).`);
+  else if (m.faltas) out.push('Falta verificar si se ocuparon los cupos: marca «Sí, se ocupó» o «No se ocupó» en cada encuesta.');
+  return out;
+}

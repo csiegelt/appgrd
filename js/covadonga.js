@@ -1,20 +1,23 @@
-import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, cierre, analizar, tasas, porcentaje } from './covadonga-datos.js';
+import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, analizar, tasas, reincidencia, consolidar, hallazgos, meta } from './covadonga-datos.js';
 import { agenda } from './covadonga-agenda.js';
 
 const $ = id=>document.getElementById(id);
 const html = s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pct = n=>n===null?'—':n.toLocaleString('es-CL',{minimumFractionDigits:2,maximumFractionDigits:2})+' %';
-const mes = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'}).slice(0,7);
-const form=$('encuesta'), mensual=$('cierre'), field=k=>form.elements.namedItem(k);
+const pct = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL',{minimumFractionDigits:2,maximumFractionDigits:2})+' %';
+const pct1 = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL',{minimumFractionDigits:1,maximumFractionDigits:1})+' %';
+const num = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL');
+const hoy = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'}), mes = hoy.slice(0,7);
+const nombreMes = m=>{const [y,n]=m.split('-').map(Number);return new Date(y,n-1,1).toLocaleDateString('es-CL',{month:'short',year:'numeric'}).replace('.','');};
+const form=$('encuesta'), field=k=>form.elements.namedItem(k);
 const textos={
-  registro:['Seguimiento de citas','Registra una encuesta por cita, aunque no hayas logrado contacto.'],
   agenda:['Agenda del día','Carga los pacientes al iniciar el día, confirma las citas y registra la encuesta de quienes no asisten.'],
-  indicadores:['Indicadores del proyecto','Consulta los motivos registrados por recepción y las tasas mensuales de Medilink.'],
-  medilink:['Cierre de Medilink','Ingresa los totales del reporte mensual para calcular las tasas reales.']
+  indicadores:['Indicadores del proyecto','Motivos de inasistencia, reincidencia y tasas del período según las encuestas de recepción.'],
+  consolidado:['Consolidado mensual','Indicadores automáticos del mes para decidir: tasas, cupos perdidos, reincidencia y motivo principal.']
 };
-let datos={encuestas:[],meses:[]}, modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false;
+const vacios=()=>({encuestas:[],meses:[],citas:[],reincidencia:[]});
+let datos=vacios(), modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false, cargandoPanel=false;
 function options(el, items, placeholder) {
-  el.replaceChildren(new Option(placeholder,''));
+  el.replaceChildren(...(placeholder===undefined?[]:[new Option(placeholder,'')]));
   if(Array.isArray(items)) items.forEach(v=>el.add(new Option(v,v)));
   else Object.entries(items).forEach(([v,label])=>el.add(new Option(label,v)));
 }
@@ -27,7 +30,7 @@ options($('especialidad'),especialidades,'Todas');
 options($('tipo'),eventos,'Eventos del proyecto');
 $('motivos').innerHTML=Object.entries(motivos).map(([id,[nombre,desc]])=>`<label class="reason"><input type="radio" name="motivo" value="${id}" required><span><b>${nombre}</b><small>${desc}</small></span></label>`).join('');
 $('recuperacion').innerHTML=Object.entries(recuperaciones).map(([id,v])=>`<label><input type="radio" name="recuperacion" value="${id}" ${id==='pendiente'?'checked':''}>${v}</label>`).join('');
-field('mes').defaultValue=mensual.elements.mes.defaultValue=mes;
+field('mes').defaultValue=mes;
 function aviso(s='',error=false,enfocar=true) {
   $('mensaje').textContent=s;
   $('mensaje').className=error?'error':'';
@@ -35,7 +38,7 @@ function aviso(s='',error=false,enfocar=true) {
 }
 function abierta(){if(!modo) aviso('Sin conexión con Supabase. Pulsa Reintentar o usa el modo de prueba.',true);return !!modo;}
 function ir(id, limpiar=true) {
-  if(ocupado) return;
+  if(ocupado||!Object.hasOwn(textos,id)) return;
   if(id!=='agenda') turnos.cerrar();
   vista=id;
   for(const k of Object.keys(textos)) $(k).hidden=k!==id;
@@ -62,15 +65,12 @@ function condicionar() {
 form.onchange=condicionar;
 function asociar(r) {
   seleccion=r;
-  $('paciente').textContent=r?`${r.nombre} · ${r.dia} · ${r.hora} · ${r.box}`:'Registro manual';
-  $('desvincular').hidden=!r;
   field('cita').readOnly=field('mes').readOnly=!!r;
 }
 form.onreset=()=>{asociar(null);queueMicrotask(condicionar);};
-$('desvincular').onclick=()=>form.reset();
-// El formulario de encuesta es único: se despliega dentro de la tarjeta del paciente
-// en Agenda y vuelve a la pestaña Encuesta para el registro manual.
+// El formulario de encuesta es único y solo se usa dentro de la tarjeta del paciente.
 const casa=$('registro'), limpiarForm=form.querySelector('[type=reset]');
+limpiarForm.textContent='Cerrar';
 const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
   abrir(r,lugar){
     form.reset();asociar(r);
@@ -79,16 +79,10 @@ const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
     if(/^(nsp|no asist)/i.test(r.estado)) field('tipo').value='nsp';
     this.mover(lugar);condicionar();
   },
-  mover(lugar){
-    lugar.append(form);form.classList.add('en-tarjeta');
-    limpiarForm.textContent='Cerrar';
-  },
-  cerrar(){
-    form.reset();casa.append(form);form.classList.remove('en-tarjeta');
-    limpiarForm.textContent='Limpiar formulario';
-  }
+  mover(lugar){lugar.append(form);form.classList.add('en-tarjeta');},
+  cerrar(){form.reset();casa.append(form);form.classList.remove('en-tarjeta');}
 }});
-limpiarForm.onclick=e=>{if(form.classList.contains('en-tarjeta')){e.preventDefault();turnos.cerrar();}};
+limpiarForm.onclick=e=>{e.preventDefault();turnos.cerrar();};
 function controles() {
   // Sin clave: la app se conecta sola a Supabase. Salir solo aplica al modo de prueba.
   $('acceso').hidden=!!modo||conectando;
@@ -99,21 +93,21 @@ function controles() {
   for(const el of document.querySelectorAll('main button, main input, main select, main textarea')) {
     if(el.matches('[name="motivo"][value="confirmo"]')) continue;
     if(el.matches('.persona')) continue;
-    el.disabled=ocupado||(!modo&&!!el.closest('#encuesta,#cierre,#indicadores'));
+    el.disabled=ocupado||(!modo&&!!el.closest('#encuesta,#indicadores,#consolidado'));
   }
   $('agenda').inert=ocupado;
   turnos.actualizarSeleccion();
   condicionar();
 }
 async function api(ruta,body) {
-  const r=await fetch('/api/covadonga/'+ruta,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(22000),
+  const r=await fetch('/api/covadonga/'+ruta,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
     ...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
   const d=await r.json();
   if(!r.ok) throw Object.assign(Error(d.error||'Sin conexión.'),{status:r.status,code:d.code});
   return d;
 }
 function limpiarPrivado(){
-  modo='';datos={encuestas:[],meses:[]};form.reset();mensual.reset();turnos.limpiar();resetFiltros();panel();
+  modo='';datos=vacios();form.reset();turnos.limpiar();resetFiltros();panel();
 }
 async function operar(fn) {
   if(ocupado) return;
@@ -128,70 +122,64 @@ async function operar(fn) {
   } finally {ocupado=false;controles();}
 }
 function actualizar(data){
-  datos=data;
-  const k=$('periodo').value;
-  const meses=[...new Set([...datos.encuestas,...datos.meses].map(r=>r.mes))].sort().reverse();
+  datos={...vacios(),...data};
+  const k=$('periodo').value, c=$('mes-consolidado').value;
+  const meses=[...new Set([...datos.encuestas,...datos.citas].map(r=>r.mes))].sort().reverse();
   options($('periodo'),meses,'Todos los meses');
   if(meses.includes(k)) $('periodo').value=k;
+  options($('mes-consolidado'),Object.fromEntries(meses.map(m=>[m,nombreMes(m)])));
+  $('mes-consolidado').value=meses.includes(c)?c:meses.includes(mes)?mes:meses[0]||'';
   panel();
 }
+// Los skeletons ocupan el lugar de los datos mientras Supabase responde.
 async function refrescar(){
-  if(modo==='equipo') actualizar(await api('panel'));
-  else actualizar(datos);
+  if(modo!=='equipo') return actualizar(datos);
+  cargandoPanel=true;panel();
+  try {actualizar(await api('panel'));}
+  finally {cargandoPanel=false;panel();}
 }
 function conectar(){
-  conectando=true;
+  conectando=true;cargandoPanel=true;panel();
   return operar(async()=>{
-    try {const d=await api('panel');modo='equipo';actualizar(d);cargarMes();}
-    finally {conectando=false;}
-  }).then(alConectar);
+    try {const d=await api('panel');modo='equipo';actualizar(d);}
+    finally {conectando=false;cargandoPanel=false;}
+  }).then(()=>{panel();alConectar();});
 }
 $('reconectar').onclick=conectar;
 $('salir').onclick=()=>{limpiarPrivado();controles();conectar();};
 $('demo').onclick=()=>{
   modo='demo';
-  const rows=Object.keys(motivos).map((motivo,i)=>({mes,tipo:i===7||i%2===0?'nsp':'tardia',
-    edad:edades[i%6],especialidad:especialidades[[9,16,20,0][i%4]], motivo,recuperacion:['pendiente','si','no'][i%3],n:[16,12,10,7,6,5,4,3,2,1][i]}));
-  actualizar({encuestas:rows,meses:[{mes,atendidas:470,nsp:45,anuladas:55}]});cargarMes();controles();aviso();alConectar();
+  const [y,m]=mes.split('-').map(Number), previo=new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7);
+  const ejemplo=(periodo,escala)=>Object.keys(motivos).map((motivo,i)=>({mes:periodo,tipo:i===7||i%2===0?'nsp':'tardia',
+    edad:edades[i%6],especialidad:especialidades[[9,16,20,0][i%4]],motivo,recuperacion:['pendiente','si','no'][i%3],
+    n:Math.round([16,12,10,7,6,5,4,3,2,1][i]*escala)})).filter(r=>r.n);
+  // Seis pacientes faltan dos veces este mes y once ya habían faltado el mes anterior.
+  const eventosPrueba=[...Array.from({length:66},(_,i)=>({p:i<60?i+1:i-59,mes,tipo:'nsp'})),
+    ...Array.from({length:52},(_,i)=>({p:i<11?50+i:200+i,mes:previo,tipo:'nsp'}))];
+  actualizar({encuestas:[...ejemplo(mes,1),...ejemplo(previo,.8)],meses:[],citas:[{mes:previo,n:500},{mes,n:520}],reincidencia:eventosPrueba});
+  controles();aviso();alConectar();
 };
-$('actualizar').onclick=()=>operar(async()=>{await refrescar();cargarMes();});
+$('actualizar').onclick=$('actualizar-consolidado').onclick=()=>operar(refrescar);
 form.onsubmit=e=>{
   e.preventDefault();if(!abierta()) return;
+  if(!seleccion) return aviso('Despliega la tarjeta de un paciente en Agenda para registrar su encuesta.',true);
   let row;
   try {row=encuesta(Object.fromEntries(new FormData(form)));}catch(err){return aviso(err.message,true);}
-  if(!seleccion && row.cita.startsWith('AG-')) return aviso('Los códigos AG- se asignan desde la agenda.',true);
-  // Encuesta desde una tarjeta: la tarjeta muestra el resultado sin mover la página.
-  const desdeAgenda=!!seleccion;
+  // La tarjeta muestra el resultado sin mover la página.
+  const paciente=seleccion;
   let guardada=false;
   operar(async()=>{
     if(modo==='demo'){
       if(datos.encuestas.some(r=>r.cita===row.cita)) return aviso('Esta cita ya tiene una encuesta.',true);
       datos.encuestas.push({...row,n:1});
+      datos.reincidencia.push({p:'prueba:'+(paciente.rut||paciente.nombre),mes:row.mes,tipo:row.tipo});
     } else await api('encuestas',row);
     guardada=true;
-    if(seleccion) turnos.marcar(seleccion,row.tipo);
+    turnos.marcar(paciente,row.tipo);
     form.reset();
-    try {await refrescar();aviso(modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.',false,!desdeAgenda);}
+    try {await refrescar();aviso(modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.',false,false);}
     catch{aviso('Encuesta guardada. Actualiza los indicadores para ver el cambio.',true);}
-  }).then(()=>{if(guardada&&desdeAgenda)turnos.enfocar();});
-};
-function cargarMes(){
-  const data=datos.meses.find(m=>m.mes===mensual.elements.mes.value);
-  for(const k of ['atendidas','nsp','anuladas']) mensual.elements[k].value=data?.[k]??'';
-  $('mensual').textContent=data?'Actualizar mes':'Guardar mes';
-}
-mensual.elements.mes.onchange=cargarMes;
-mensual.onsubmit=e=>{
-  e.preventDefault();if(!abierta())return;
-  let row;
-  try {row=cierre(Object.fromEntries(new FormData(mensual)));}catch(err){return aviso(err.message,true);}
-  const anterior=datos.meses.find(m=>m.mes===row.mes);
-  if(anterior&&!confirm(`¿Reemplazar los totales de ${row.mes}?`)) return;
-  operar(async()=>{
-    if(modo==='equipo') await api('meses',{...row,anterior});
-    actualizar({...datos,meses:[...datos.meses.filter(m=>m.mes!==row.mes),row].sort((a,b)=>a.mes.localeCompare(b.mes))});
-    cargarMes();aviso(modo==='demo'?'Totales de prueba actualizados.':'Totales mensuales guardados.');
-  });
+  }).then(()=>{if(guardada)turnos.enfocar();});
 };
 
 const tabla=(cols,rows)=>`<div class="table"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -199,24 +187,111 @@ const vacio='<p class="empty">Sin registros para esta selección.</p>';
 function desglose(rows){
   return rows.length?tabla(['Grupo','NSP','Anulaciones','Total'],rows.map(r=>[html(r.nombre),r.nsp,r.anuladas,r.nsp+r.anuladas])):vacio;
 }
-const kpi=(titulo,valor,pie)=>`<div><span>${titulo}</span><strong>${valor}</strong><small>${pie}</small></div>`;
+const kpi=(titulo,valor,pie,clase='')=>`<div class="${clase}"><span>${titulo}</span><strong>${valor}</strong><small>${pie}</small></div>`;
 function filtros(){return {mes:$('periodo').value,edad:$('edad').value,tipo:$('tipo').value,especialidad:$('especialidad').value,incluirSinRespuesta:$('incluir').checked};}
 function resetFiltros(){
-  for(const s of document.querySelectorAll('.filters select'))s.value='';
+  for(const s of document.querySelectorAll('#indicadores .filters select'))s.value='';
   $('incluir').checked=false;
 }
+// Skeletons: bloques con brillo animado que conservan la forma de cada sección.
+const esq=(clase='')=>`<span class="esq ${clase}"></span>`;
+const tilesEsq=(n,clase='')=>`<div class="metrics ${clase}" aria-hidden="true">${Array.from({length:n},()=>`<div class="esq-tile">${esq('corta')}${esq('valor')}${esq('media')}</div>`).join('')}</div>`;
+const lineasEsq=n=>`<div class="esq-lineas" aria-hidden="true">${Array.from({length:n},(_,i)=>esq(['larga','media','larga','corta'][i%4])).join('')}</div>`;
+const graficoEsq=()=>`<div class="esq-grafico" aria-hidden="true">${[3,5,2,4,1,3,2].map(h=>esq('barra h'+h)).join('')}</div>`;
+function esqueletoPanel(){
+  for(const id of ['indicadores','consolidado'])$(id).setAttribute('aria-busy','true');
+  $('resumen').innerHTML=tilesEsq(5);$('tasas').innerHTML=tilesEsq(4);$('kpis').innerHTML=tilesEsq(8,'kpis');
+  $('base').textContent='Cargando indicadores…';
+  $('pareto').innerHTML=$('tendencia').innerHTML=graficoEsq();
+  $('por-edad').innerHTML=$('por-especialidad').innerHTML=$('evolucion').innerHTML=lineasEsq(5);
+  $('hallazgos').innerHTML=Array.from({length:4},(_,i)=>`<li class="esq-item" aria-hidden="true">${esq(i%2?'media':'larga')}</li>`).join('');
+}
 function panel(){
-  const f=filtros(), a=analizar(datos.encuestas,f), meses=datos.meses.filter(m=>!f.mes||m.mes===f.mes), t=tasas(meses);
-  $('resumen').innerHTML=`<div class="metrics">${kpi('Citas registradas',a.total,'Una encuesta por cita')+kpi('Inasistencias',a.nsp,`${a.anuladas} anulaciones`)+kpi('Sin respuesta',a.sinContacto+a.rechazo,`${a.sinContacto} no contestan · ${a.rechazo} rechazos`)+kpi('Cupos recuperados',a.recuperados,`De ${a.verificados} verificados`)}</div>`;
+  if(cargandoPanel) return esqueletoPanel();
+  for(const id of ['indicadores','consolidado'])$(id).removeAttribute('aria-busy');
+  const f=filtros(), a=analizar(datos.encuestas,f), filas=consolidar(datos.encuestas,datos.citas,datos.reincidencia);
+  const re=reincidencia(datos.reincidencia,f.mes);
+  $('resumen').innerHTML=`<div class="metrics">${kpi('Citas registradas',a.total,'Una encuesta por cita')+kpi('Inasistencias',a.nsp,`${a.anuladas} anulaciones`)+kpi('Sin respuesta',a.sinContacto+a.rechazo,`${a.sinContacto} no contestan · ${a.rechazo} rechazos`)+kpi('Cupos recuperados',a.recuperados,`De ${a.verificados} verificados`)+
+    kpi('Pacientes reincidentes',re.reincidentes,re.pacientes?`${pct1(re.pct)} de ${re.pacientes} pacientes con faltas${f.mes?' en el mes':''}`:'Sin faltas de pacientes de la agenda')}</div>`;
   $('base').textContent=`${a.base} de ${a.total} registros · Barras de frecuencia y línea de porcentaje acumulado. ${f.tipo?'':'Se excluyen anulaciones con 24 h o más.'}`;
   $('pareto').innerHTML=grafico(a.pareto);
   $('por-edad').innerHTML=desglose(a.edades);
   $('por-especialidad').innerHTML=desglose(a.especialidades);
-  $('tasas').innerHTML=meses.length?`<div class="metrics">${kpi('Tasa NSP',pct(t.nspPct),`${t.nsp} / ${t.base} citas`)+kpi('Tasa combinada',pct(t.combinada),`${t.nsp+t.anuladas} / ${t.total} citas`)+kpi('Meta preliminar','12 %','Indicador combinado')+kpi('Meses informados',meses.length,'Tasas sobre totales')}</div>`:'<p class="empty">Faltan los totales de Medilink para calcular las tasas.</p>';
-  $('historico').innerHTML=datos.meses.length?tabla(['Mes','Atendidas','NSP','Anul.','% NSP','% comb.'],datos.meses.map(r=>{
-    const t=tasas([r]);return [`<button class="plain" data-mes="${html(r.mes)}">${html(r.mes)}</button>`,r.atendidas,r.nsp,r.anuladas,pct(t.nspPct),pct(t.combinada)];
-  })):'<p class="empty">Agrega el primer mes para iniciar el seguimiento.</p>';
-  document.querySelectorAll('[data-mes]').forEach(b=>b.onclick=()=>{mensual.elements.mes.value=b.dataset.mes;cargarMes();});
+  const conAgenda=filas.filter(m=>m.completa&&(!f.mes||m.mes===f.mes));
+  const t=tasas(conAgenda.map(m=>({atendidas:m.atendidas,nsp:m.nsp,anuladas:m.tardias})));
+  $('tasas').innerHTML=conAgenda.length?`<div class="metrics">${kpi('Tasa NSP',pct(t.nspPct),`${t.nsp} / ${t.base} citas`)+kpi('Tasa combinada',pct(t.combinada),`${t.nsp+t.anuladas} / ${t.total} citas`)+kpi('Meta preliminar',meta+' %','Indicador combinado')+kpi('Meses con agenda',conAgenda.length,'Tasas sobre citas cargadas')}</div>`
+    :'<p class="empty">Carga la agenda del mes en Agenda para calcular las tasas.</p>';
+  consolidado(filas);
+}
+// Variación frente al mes anterior: flecha y texto, además del color.
+function delta(actual,previo,subirEsPeor,unidad){
+  if(actual===null||actual===undefined||previo?.valor===null||previo?.valor===undefined)return '';
+  const d=actual-previo.valor, n=unidad==='pp'?Math.abs(d).toLocaleString('es-CL',{maximumFractionDigits:1}):Math.abs(d).toLocaleString('es-CL');
+  if(Math.abs(d)<(unidad==='pp'?0.05:1))return `<em class="delta">= igual que ${nombreMes(previo.mes)}</em>`;
+  return `<em class="delta ${(d>0)===subirEsPeor?'peor':'mejor'}">${d>0?'▲':'▼'} ${n}${unidad==='pp'?' pp':''} vs ${nombreMes(previo.mes)}</em>`;
+}
+function consolidado(filas){
+  const i=filas.findIndex(m=>m.mes===$('mes-consolidado').value), m=filas[i], p=i>0?filas[i-1]:null;
+  if(!m){
+    $('kpis').innerHTML='<p class="empty">Aún no hay citas ni encuestas para consolidar. Carga la agenda del día y registra la encuesta de quienes no asisten.</p>';
+    $('hallazgos').replaceChildren();$('tendencia').innerHTML=$('evolucion').innerHTML='';
+    return;
+  }
+  const ant=k=>p&&{mes:p.mes,valor:p[k]};
+  const sobre=m.combinada!==null&&m.combinada>meta;
+  $('kpis').innerHTML=`<div class="metrics kpis">${
+    kpi('Tasa combinada',pct1(m.combinada),`${m.combinada===null?'Falta la agenda completa del mes':sobre?'▲ Sobre la meta de '+meta+'\u00a0%':'✓ Dentro de la meta de '+meta+'\u00a0%'}${delta(m.combinada,ant('combinada'),true,'pp')}`,'destacada')+
+    kpi('Tasa NSP',pct1(m.nspPct),`${m.nsp} no asistieron${delta(m.nspPct,ant('nspPct'),true,'pp')}`)+
+    kpi('Citas agendadas',num(m.agendadas),`${m.atendidas===null?'—':num(m.atendidas)} atendidas (estimado)${delta(m.agendadas,ant('agendadas'),false,'')}`)+
+    kpi('Cupos perdidos',num(m.perdidos),`${m.faltas} faltas · ${m.recuperados} recuperados${delta(m.perdidos,ant('perdidos'),true,'')}`)+
+    kpi('Cupos recuperados',pct1(m.recuperadosPct),`${m.verificados} de ${m.faltas} faltas verificadas${delta(m.recuperadosPct,ant('recuperadosPct'),false,'pp')}`)+
+    kpi('Reincidencia',pct1(m.reincidenciaPct),`${m.reincidentes} de ${m.pacientes} pacientes con faltas${delta(m.reincidenciaPct,ant('reincidenciaPct'),true,'pp')}`)+
+    kpi('Contactabilidad',pct1(m.contacto),`Faltas en que se habló con el paciente${delta(m.contacto,ant('contacto'),false,'pp')}`)+
+    kpi('Motivo principal',m.motivo?html(m.motivo.nombre):'Sin motivo',m.motivo?`${pct1(m.motivo.parte)} de las faltas con motivo`:'Registra encuestas con motivo','texto')
+  }</div>`;
+  $('hallazgos').replaceChildren(...hallazgos(m,p).map(t=>Object.assign(document.createElement('li'),{textContent:t})));
+  tendencia(filas.slice(-12),m.mes);
+  $('evolucion').innerHTML=tabla(['Mes','Citas','Atendidas','NSP','Anul. &lt;24 h','% NSP','% combinada','Cupos perdidos','Reincidentes'],
+    [...filas].reverse().map(r=>[`<button class="plain" data-mes="${html(r.mes)}"${r.mes===m.mes?' aria-current="true"':''}>${html(nombreMes(r.mes))}</button>`,
+      num(r.agendadas),num(r.atendidas),r.nsp,r.tardias,pct1(r.nspPct),pct1(r.combinada),r.perdidos,r.reincidentes]));
+  $('evolucion').querySelectorAll('[data-mes]').forEach(b=>b.onclick=()=>{$('mes-consolidado').value=b.dataset.mes;panel();});
+}
+// Columnas de tasa combinada por mes con la meta como línea de referencia punteada. Se dibuja
+// al ancho real del contenedor para que el texto conserve su tamaño en el celular.
+function tendencia(filas,elegido){
+  const W=Math.min(900,Math.max(300,$('tendencia').clientWidth||560)),H=230,L=40,R=72,T=18,B=34, alto=H-T-B, ancho=W-L-R;
+  const tope=Math.max(20,Math.ceil(Math.max(meta,...filas.map(r=>r.combinada??0))*1.15/5)*5), paso=tope>40?10:5;
+  const y=v=>T+alto*(1-v/tope), banda=ancho/Math.max(filas.length,1), w=Math.min(24,banda*.6), salto=Math.ceil(58/banda);
+  let svg='';
+  for(let v=0;v<=tope;v+=paso)svg+=`<path d="M${L} ${y(v)}H${L+ancho}" class="grilla"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v}%</text>`;
+  filas.forEach((r,i)=>{
+    const x=L+banda*(i+.5), actual=r.mes===elegido;
+    let marca=`<text x="${x}" y="${y(0)-6}" text-anchor="middle" class="sd">s/d</text>`;
+    if(r.combinada!==null){
+      const top=y(r.combinada), h=y(0)-top, rr=Math.min(4,h/2);
+      marca=`<path class="columna${actual?' actual':''}" d="M${x-w/2} ${y(0)}V${top+rr}a${rr} ${rr} 0 0 1 ${rr}-${rr}h${w-2*rr}a${rr} ${rr} 0 0 1 ${rr} ${rr}V${y(0)}Z"/>`+
+        (actual?`<text x="${x}" y="${top-7}" text-anchor="middle" class="valor">${html(pct1(r.combinada))}</text>`:'');
+    }
+    const detalle=`${nombreMes(r.mes)}: tasa combinada ${pct1(r.combinada)}; ${r.faltas} faltas de ${num(r.agendadas)} citas`;
+    svg+=`<g class="mes" tabindex="0" data-i="${i}" aria-label="${html(detalle)}"><rect x="${L+banda*i}" y="${T}" width="${banda}" height="${alto}" class="zona"/>${marca}
+      ${actual||(filas.length-1-i)%salto===0?`<text x="${x}" y="${H-12}" text-anchor="middle"${actual?' class="valor"':''}>${html(nombreMes(r.mes))}</text>`:''}</g>`;
+  });
+  svg+=`<path d="M${L} ${y(meta)}H${L+ancho}" class="meta"/><text x="${L+ancho+6}" y="${y(meta)+4}" class="meta-texto">Meta ${meta} %</text>`;
+  $('tendencia').innerHTML=`<div class="grafico-tendencia"><svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Tasa combinada por mes; detalle en la tabla de evolución">${svg}</svg><div class="tooltip" role="status" hidden></div></div>`;
+  const caja=$('tendencia').querySelector('.grafico-tendencia'), tip=caja.querySelector('.tooltip');
+  for(const g of caja.querySelectorAll('.mes')){
+    const r=filas[g.dataset.i];
+    const mostrar=()=>{
+      tip.replaceChildren(Object.assign(document.createElement('strong'),{textContent:pct1(r.combinada)}),
+        Object.assign(document.createElement('span'),{textContent:`${nombreMes(r.mes)} · ${r.faltas} faltas de ${num(r.agendadas)} citas`}));
+      tip.hidden=false;
+      const escala=caja.clientWidth/W, x=(L+banda*(+g.dataset.i+.5))*escala;
+      tip.style.left=Math.min(Math.max(x,70),caja.clientWidth-70)+'px';
+    };
+    g.addEventListener('pointerenter',mostrar);g.addEventListener('focus',mostrar);
+    g.addEventListener('pointerleave',()=>{tip.hidden=true;});g.addEventListener('blur',()=>{tip.hidden=true;});
+    g.addEventListener('click',()=>{$('mes-consolidado').value=r.mes;panel();});
+  }
 }
 function grafico(rows){
   if(!rows.length)return vacio;
@@ -236,20 +311,24 @@ function grafico(rows){
     tabla(['Motivo','Citas','Frecuencia','Acumulado'],rows.map((r,i)=>[`${i+1}. ${html(r.nombre)}`,r.cantidad,pct(r.parte),pct(r.acumulado)]));
 }
 $('limpiar').onclick=()=>{resetFiltros();panel();};
-document.querySelectorAll('.filters select,#incluir').forEach(el=>el.onchange=panel);
+document.querySelectorAll('#indicadores .filters select,#incluir,#mes-consolidado').forEach(el=>el.onchange=panel);
 $('exportar').onclick=()=>{
-  const f=filtros(), a=analizar(datos.encuestas,f);
-  const meses=datos.meses.filter(r=>!f.mes||r.mes===f.mes);
+  const f=filtros(), a=analizar(datos.encuestas,f), re=reincidencia(datos.reincidencia,f.mes);
+  const filas=consolidar(datos.encuestas,datos.citas,datos.reincidencia).filter(r=>!f.mes||r.mes===f.mes);
   const rows=[['Covadonga',modo==='demo'?'PRUEBA':'Recepción'],['Mes',f.mes||'Todos'],['Evento',eventos[f.tipo]||'NSP y anulaciones tardías o posteriores'],['Edad',f.edad||'Todas'],['Especialidad',f.especialidad||'Todas'],
     ['Encuestas',a.total],['No contesta',a.sinContacto],['Rechaza',a.rechazo],['Cupos recuperados',a.recuperados],['Verificados',a.verificados],['Base Pareto',a.base],
+    ['Pacientes con faltas',re.pacientes],['Pacientes reincidentes',re.reincidentes],
     ['Motivo','Citas','Porcentaje','Acumulado'],...a.pareto.map(r=>[r.nombre,r.cantidad,pct(r.parte),pct(r.acumulado)]),
     ...['edades','especialidades'].flatMap(k=>[[k,'NSP','Anulaciones'],...a[k].map(r=>[r.nombre,r.nsp,r.anuladas])]),
-    ['Medilink (solo filtro de mes)','Atendidas','NSP','Anuladas <24 h o posteriores','Tasa NSP','Combinada'],
-    ...meses.map(r=>[r.mes,r.atendidas,r.nsp,r.anuladas,pct(tasas([r]).nspPct),pct(tasas([r]).combinada)])];
+    ['Consolidado (solo filtro de mes)','Citas','Atendidas (estimadas)','NSP','Anuladas <24 h o posteriores','Tasa NSP','Combinada','Cupos perdidos','Reincidentes'],
+    ...filas.map(r=>[r.mes,r.agendadas,r.atendidas??'—',r.nsp,r.tardias,pct(r.nspPct),pct(r.combinada),r.perdidos,r.reincidentes])];
   const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/^[\s=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n');
   const aTag=document.createElement('a');aTag.download=`covadonga-${modo}-${f.mes||'periodo'}.csv`;
   aTag.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));aTag.click();setTimeout(()=>URL.revokeObjectURL(aTag.href),5000);
 };
+// El gráfico se redibuja al nuevo ancho cuando cambia el tamaño de la ventana.
+let redibujo;
+window.addEventListener('resize',()=>{clearTimeout(redibujo);redibujo=setTimeout(()=>{if(!$('consolidado').hidden&&!cargandoPanel)panel();},150);});
 window.addEventListener('pagehide',limpiarPrivado);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 actualizar(datos);controles();

@@ -6,13 +6,18 @@ solo ejemplos en memoria y descarta los cambios al salir.
 
 ## Recepción
 
-La app abre en **Agenda**. El trabajo del día tiene tres pasos: ingresar a los
-pacientes, confirmar las citas y registrar la encuesta de quienes no asisten.
+La app abre en **Agenda**. El menú tiene tres pestañas: **Agenda**,
+**Indicadores** y **Consolidado mensual**. La encuesta no tiene pestaña propia:
+se completa en la tarjeta de cada paciente. El trabajo del día tiene tres pasos:
+ingresar a los pacientes, confirmar las citas y registrar la encuesta de quienes
+no asisten.
 La agenda guarda solo los datos del paciente y la cita. El estado final se
 registra únicamente en la encuesta.
 
 1. Al abrir la página, la app se conecta sola a Supabase (no pide clave) y
-   carga la lista del día. Si aparece «Sin conexión con Supabase», revisa la
+   carga la lista del día. Mientras espera la respuesta, la lista y los
+   indicadores muestran bloques grises animados (skeleton) en lugar de los datos.
+   Si aparece «Sin conexión con Supabase», revisa la
    red y la sesión de la CLI y pulsa **Reintentar**. Elige el día de las citas
    (por omisión, hoy en Chile), un código estable de agenda o box y una
    especialidad. **Abrir día** vuelve a consultar la lista.
@@ -42,10 +47,17 @@ registra únicamente en la encuesta.
    misma tabla la agrega otra vez.
 6. Durante el día, usa **Agregar un paciente** para quien llega o agenda: hora
    (por omisión, la actual), nombre y, si los tienes, RUT y teléfono. Se agrega
-   al día y box elegidos arriba.
+   al día y box elegidos arriba. El RUT se escribe sin puntos ni guion: la app
+   pone el guion antes del dígito verificador (`12345678-5`) y comprueba el
+   dígito con el módulo 11. Si no corresponde, avisa y no deja guardar. El
+   teléfono tiene el prefijo fijo **+56**: escribe los nueve dígitos
+   (`9 1234 5678`). Si pegas un número con +56, el prefijo se quita solo.
 7. En **Pacientes del día** cada cita es una tarjeta. Puedes buscar por nombre,
    hora, RUT o teléfono. Al desplegar la tarjeta ves el RUT y los teléfonos (con
-   enlace para llamar) para confirmar la cita.
+   enlace para llamar) para confirmar la cita. Si el mismo paciente (mismo RUT o,
+   sin RUT, mismo nombre) ya tiene faltas registradas en otras citas, la tarjeta
+   muestra «↻ Reincidente · N faltas previas». Las anulaciones con 24 h o más no
+   cuentan como faltas.
 8. Si el paciente no asiste o anula, completa la encuesta en la misma tarjeta.
    El estado final («No asistió», «Anuló con menos de 24 h», etc.) va en la
    encuesta. Revisa edad y especialidad. Un aviso al inicio cuenta entre las
@@ -54,11 +66,7 @@ registra únicamente en la encuesta.
    usa una categoría breve sin datos personales, clínicos ni contacto. Guarda y
    espera la confirmación: la tarjeta muestra el estado final registrado y no
    admite una segunda encuesta. Una llamada sin respuesta se cuenta una vez.
-   La pestaña **Encuesta** queda para el registro manual con el código de Medilink.
 9. **Limpiar pantalla** solo descarta los datos de la pestaña; lo guardado se conserva.
-10. En **Medilink** ingresa el total de atendidas, NSP y anulaciones tardías
-    o posteriores del mes, conservando el último estado de cada cita. Si hay
-    cambios simultáneos, actualiza los indicadores y verifica antes de corregir.
 
 ## Lectura del panel
 
@@ -68,8 +76,46 @@ respuesta. Una característica verificable de la agenda no demuestra por sí sol
 por qué faltó una persona. Las tablas por edad y especialidad cuentan eventos
 de la muestra. El CSV omite nombres, códigos y texto libre.
 
-Las tasas se calculan con los totales de los meses informados en Medilink.
-El filtro de mes afecta ambas fuentes. Los otros filtros solo afectan encuestas.
+**Pacientes reincidentes** cuenta a quienes tienen una falta en el período y
+suman dos o más faltas hasta ese mes. Se reconoce al paciente por RUT o, si
+falta, por el nombre sin tildes. Solo cuentan las citas guardadas en la agenda
+con encuesta. El servidor descifra la agenda y entrega al navegador solo un
+identificador opaco, distinto en cada consulta, sin nombre ni RUT.
+
+## Consolidado mensual
+
+Reemplaza el ingreso manual de totales de Medilink y se calcula solo. Elige el
+mes (por omisión, el actual o el último con datos). **Actualizar** vuelve a
+consultar Supabase.
+
+- **Citas agendadas**: citas cargadas en la agenda del mes. Se cuentan con los
+  índices HMAC de cada día, sin descifrar la agenda, en una ventana de 24 meses
+  atrás hasta el fin del mes siguiente.
+- **Atendidas (estimadas)**: citas sin encuesta de NSP ni anulación, porque el
+  estado final solo existe en la encuesta.
+- **Tasa NSP** y **tasa combinada**: mismas fórmulas de abajo, con atendidas
+  estimadas. La combinada se compara con la meta preliminar de 12 %.
+- **Cupos perdidos** = faltas − cupos que otra persona ocupó.
+  **Cupos recuperados** = cupos ocupados / faltas.
+- **Reincidencia** = pacientes reincidentes / pacientes con faltas del mes.
+- **Contactabilidad** = faltas en que se habló con el paciente (excluye
+  «No contesta» y «Teléfono erróneo»).
+- **Motivo principal**: primer motivo del Pareto del mes, con una acción sugerida.
+
+Cada indicador muestra la variación frente al mes anterior con flecha (▲ ▼) y
+texto, en verde si mejora y en rojo si empeora. **Lectura para decidir** resume
+los hallazgos del mes en frases. El gráfico muestra la tasa combinada por mes
+con la meta como línea punteada; el mes elegido va en color más intenso. Al
+pasar el cursor o con Tab se ve el detalle, y la tabla **Evolución mensual**
+repite los datos y permite elegir otro mes. Si la agenda del mes tiene menos
+citas que encuestas, las tasas se muestran con guion y se pide cargarla completa.
+
+## Tasas
+
+Las tasas se calculan con las citas cargadas en la agenda y las encuestas.
+En **Indicadores** solo se aplica el filtro de mes a las tasas; los otros
+filtros solo afectan encuestas. Los totales mensuales ingresados antes en
+Medilink se conservan en la base, pero ya no se usan.
 
 - NSP = 100 × NSP / (atendidas + NSP).
 - Combinada = 100 × (NSP + anulaciones incluidas) / (atendidas + NSP + anulaciones incluidas).
@@ -131,16 +177,20 @@ la API HTTP, las dos migraciones y los permisos en PostgreSQL en memoria.
 Comprueba el rechazo de otros orígenes y hosts, la desactivación fuera del
 equipo local, reintentos sin duplicar, pacientes repetidos, citas
 atendidas, recuperación por día con el estado final de la encuesta, vinculación
-de la encuesta y rechazo de filas con índices alterados.
+de la encuesta, reincidencia por RUT entre citas, conteo de citas por mes con
+índices de día, consolidado mensual, formato de RUT y teléfono, y rechazo de
+filas con índices alterados o contenido cifrado intercambiado.
 
 En Edge se comprueba que la página se conecta sola, sin clave, y que pegar una
 tabla HTML no guarda nada hasta confirmar. Se procesa una imagen sintética reducida de tres filas con
 nombre partido y luego se pega texto ficticio, que se suma a las filas en revisión.
 Se desmarcan las filas de la imagen y la atendida, se guarda el resto y se
 recupera por día y RUT. La encuesta se registra dentro de la tarjeta desplegada,
-que luego muestra el estado final. También se agrega un paciente de a uno y se
-repite otro a la misma hora. La prueba comprueba que ningún contacto viaja antes
+que luego muestra el estado final. También se agrega un paciente de a uno, con
+RUT inválido rechazado, RUT con guion automático y teléfono con +56, y se
+repite otro a la misma hora, que aparece como reincidente. La prueba comprueba que ningún contacto viaja antes
 de la confirmación, que las solicitudes con contactos son solo los guardados al
 servidor local y que la imagen y las filas desmarcadas nunca se envían. También
-verifica la salida, el cierre mensual y un ancho móvil de 375 píxeles con la
-tarjeta desplegada. Las pruebas usan datos ficticios y base en memoria.
+verifica la salida, el consolidado mensual (indicadores, hallazgos, gráfico con
+detalle accesible y tabla), los skeleton de carga del panel y de la lista, y un
+ancho móvil de 375 píxeles con la tarjeta desplegada. Las pruebas usan datos ficticios y base en memoria.

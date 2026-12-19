@@ -14,6 +14,19 @@ export function normalizarRut(s) {
   if (!/^\d{7,8}[\dK]$/.test(v)) return s.trim();
   return v.slice(0,-1)+'-'+v.at(-1);
 }
+// Mientras se escribe: solo dígitos y K (solo como dígito verificador), con guion antes del último.
+export function formatearRut(valor) {
+  const s=valor.toUpperCase().replace(/[^0-9K]/g,'').replace(/K(?=.)/g,'').replace(/^0+/,'').slice(0,9);
+  return s.length<2?s:s.slice(0,-1)+'-'+s.at(-1);
+}
+// Teléfono chileno sin +56: nueve dígitos agrupados como 9 1234 5678. Ningún número
+// local empieza con 56, así que con más de nueve dígitos ese inicio es el código del país.
+export function formatearFono(valor) {
+  let d=valor.replace(/\D/g,'');
+  if(d.startsWith('56')&&d.length>9)d=d.slice(2);
+  d=d.slice(0,9);
+  return [d.slice(0,1),d.slice(1,5),d.slice(5)].filter(Boolean).join(' ');
+}
 export function rutValido(s) {
   const v = normalizarRut(s);
   if (!/^[1-9]\d{6,7}-[\dK]$/.test(v)) return false;

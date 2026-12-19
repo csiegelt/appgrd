@@ -39,10 +39,21 @@ export function statement(action, row) {
     select cita_hash,dia_hash,cifrado from jsonb_to_recordset(${payload}) as r(cita_hash text,dia_hash text,cifrado text)
     on conflict (cita_hash) do nothing returning 1)
     select count(*)::int as result from written`;
-  if(action==='agenda/dia')return `select coalesce(jsonb_agg(jsonb_build_object(
-      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null,'tipo',e.tipo)), '[]'::jsonb) as result
+  // Historial: citas de la agenda que tienen encuesta. El servidor lo descifra para
+  // reconocer al mismo paciente (reincidencia) y solo entrega conteos o identificadores opacos.
+  const historial = `coalesce((select jsonb_agg(jsonb_build_object('cita_hash',a.cita_hash,'dia_hash',a.dia_hash,
+      'cifrado',a.cifrado,'mes',e.mes,'tipo',e.tipo))
+    from public.appgrd_covadonga_agenda a join public.appgrd_covadonga_encuestas e using(cita_hash)),'[]'::jsonb)`;
+  if(action==='agenda/dia')return `select jsonb_build_object('dia',coalesce((select jsonb_agg(jsonb_build_object(
+      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null,'tipo',e.tipo))
     from public.appgrd_covadonga_agenda a left join public.appgrd_covadonga_encuestas e using(cita_hash)
-    where a.dia_hash=(${payload}->>'dia_hash')`;
+    where a.dia_hash=(${payload}->>'dia_hash')),'[]'::jsonb),'historial',${historial}) as result`;
+  // Consolidado: agregados de encuestas, citas por día (índices HMAC de los días pedidos) e historial.
+  if(action==='resumen')return `select jsonb_build_object('panel',public.appgrd_covadonga_panel(),
+    'citas',coalesce((select jsonb_object_agg(dia_hash,n) from (select dia_hash,count(*)::int as n
+      from public.appgrd_covadonga_agenda where dia_hash in (select jsonb_array_elements_text(${payload}->'dias'))
+      group by dia_hash) c),'{}'::jsonb),
+    'historial',${historial}) as result`;
   const insert = action === 'encuestas'
     ? 'insert into public.appgrd_covadonga_encuestas select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,' + payload + ') on conflict (cita_hash) do nothing'
     : action === 'meses'

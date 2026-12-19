@@ -14,9 +14,8 @@
     <div class="brand"><img src="logo-covadonga.png" width="153" height="50" alt="Edificio Clínico Covadonga"></div>
     <nav aria-label="Seguimiento de citas">
       <button data-go="agenda" aria-current="page"><svg><use href="#i-calendar"/></svg>Agenda</button>
-      <button data-go="registro"><svg><use href="#i-survey"/></svg>Encuesta</button>
       <button data-go="indicadores"><svg><use href="#i-chart"/></svg>Indicadores</button>
-      <button data-go="medilink">Medilink</button>
+      <button data-go="consolidado"><svg><use href="#i-survey"/></svg>Consolidado mensual</button>
     </nav>
     <a class="back" href="../proyecto/index.html">← Proyecto</a>
   </div>
@@ -65,8 +64,8 @@
           <label>Nombre del paciente<input name="nombre" maxlength="100" required spellcheck="false"></label>
         </div>
         <div class="pair">
-          <label>RUT<input name="rut" maxlength="12" spellcheck="false" placeholder="Opcional"></label>
-          <label>Teléfono<input name="telefono" maxlength="60" inputmode="tel" spellcheck="false" placeholder="Opcional"></label>
+          <label>RUT<input name="rut" maxlength="12" spellcheck="false" autocomplete="off" placeholder="12345678-5 (opcional)" aria-describedby="rut-ayuda"><small id="rut-ayuda" class="ayuda"></small></label>
+          <label>Teléfono<span class="fono"><span aria-hidden="true">+56</span><input name="telefono" maxlength="16" inputmode="tel" spellcheck="false" autocomplete="off" placeholder="9 1234 5678 (opcional)"></span></label>
         </div>
         <div class="actions"><button id="agregar">Agregar a la agenda</button></div>
       </form>
@@ -85,8 +84,7 @@
       <div id="lista"></div>
     </div>
   </section>
-  <section id="registro" hidden aria-label="Encuesta de recepción">
-    <div class="row picked"><span id="paciente">Registro manual</span><button id="elegir-paciente" data-go="agenda" class="plain">Seleccionar de la agenda →</button><button id="desvincular" class="plain" hidden>Quitar selección</button></div>
+  <div id="registro" hidden>
     <form id="encuesta" autocomplete="off">
       <div class="columns">
         <div class="left">
@@ -119,7 +117,7 @@
       </div>
       <div class="actions"><button type="reset" class="plain">Limpiar formulario</button><button id="guardar" disabled>Guardar encuesta →</button></div>
     </form>
-  </section>
+  </div>
   <section id="indicadores" hidden aria-label="Indicadores">
     <div class="filters card">
       <label>Mes de la cita<select id="periodo"></select></label>
@@ -136,31 +134,30 @@
       <p id="base"></p><div id="pareto"></div>
     </div>
     <div class="split"><div class="card"><h2>Eventos por edad</h2><div id="por-edad"></div></div><div class="card"><h2>Eventos por especialidad</h2><div id="por-especialidad"></div></div></div>
-    <div class="card"><div class="row"><h2>Tasas de Medilink</h2><button class="plain" data-go="medilink">Registrar totales →</button></div>
-      <p>Solo se aplica el filtro de mes. Las tasas usan todas las citas del reporte de ese período.</p><div id="tasas"></div>
+    <div class="card"><div class="row"><h2>Tasas del consolidado</h2><button class="plain" data-go="consolidado">Ver consolidado mensual →</button></div>
+      <p>Solo se aplica el filtro de mes. Se calculan con las citas cargadas en la agenda y las encuestas.</p><div id="tasas"></div>
     </div>
   </section>
-  <section id="medilink" hidden aria-label="Totales mensuales">
-    <div class="columns">
-      <form class="card" id="cierre">
-        <h2>Totales del mes</h2>
-        <p>Conserva el último estado de cada cita única en Medilink.</p>
-        <label>Mes de la cita<input type="month" min="2000-01" max="2099-12" name="mes" required></label>
-        <label>Atendidas<input type="number" min="0" max="9999999" name="atendidas" required></label>
-        <label>No asistió (NSP)<input type="number" min="0" max="9999999" name="nsp" required></label>
-        <label>Anuladas con menos de 24 h o después del inicio<input type="number" min="0" max="9999999" name="anuladas" required></label>
-        <p class="hint">Excluye anulaciones con 24 h o más, cambios de fecha y otros estados.</p>
-        <button id="mensual" disabled>Guardar mes</button>
-      </form>
-      <div class="card"><h2>Evolución mensual</h2>
-        <p>Selecciona un mes para revisar o corregir sus totales.</p>
-        <div id="historico"></div>
-        <div class="calculations">
-          <h3>Cómo se calculan las tasas</h3>
-          <p><b>NSP</b> = 100 × NSP / (atendidas + NSP).</p>
-          <p><b>Combinada</b> = 100 × (NSP + anuladas incluidas) / (atendidas + NSP + anuladas incluidas).</p>
-          <p>La meta interna preliminar del proyecto es 12 % para la tasa combinada. No equivale a pérdida de capacidad confirmada.</p>
-        </div>
+  <section id="consolidado" hidden aria-label="Consolidado mensual">
+    <div class="filters card consolidado-filtros">
+      <label>Mes<select id="mes-consolidado"></select></label>
+      <p class="sub">Automático: se calcula con las citas cargadas en la agenda y las encuestas registradas. No requiere ingresar totales.</p>
+      <button class="outline" id="actualizar-consolidado">Actualizar</button>
+    </div>
+    <div id="kpis" aria-live="polite"></div>
+    <div class="split">
+      <div class="card"><h2>Lectura para decidir</h2><ul id="hallazgos" class="hallazgos"></ul></div>
+      <div class="card"><h2>Tasa combinada por mes</h2><p>Columnas por mes frente a la meta de 12 %. Pasa el cursor o usa Tab para ver el detalle.</p><div id="tendencia"></div></div>
+    </div>
+    <div class="card">
+      <h2>Evolución mensual</h2>
+      <div id="evolucion"></div>
+      <div class="calculations">
+        <h3>Cómo se calcula</h3>
+        <p><b>Citas</b> = pacientes cargados en la agenda del mes. <b>Atendidas</b> (estimadas) = citas sin encuesta de NSP ni anulación.</p>
+        <p><b>Tasa NSP</b> = 100 × NSP / (atendidas + NSP). <b>Tasa combinada</b> = 100 × (NSP + anuladas con menos de 24 h o después del inicio) / (atendidas + NSP + esas anuladas).</p>
+        <p><b>Cupos perdidos</b> = faltas − cupos que otra persona ocupó. <b>Contactabilidad</b> = faltas en que se habló con el paciente. <b>Reincidentes</b> = pacientes con falta en el mes que suman dos o más faltas hasta ese mes (por RUT o, si falta, por nombre).</p>
+        <p>La meta interna preliminar es 12 % para la tasa combinada. Si la agenda del mes no está completa, las tasas se muestran con guion.</p>
       </div>
     </div>
   </section>

@@ -73,7 +73,7 @@ footer{font-size:12px;text-align:center;margin:35px 0 20px}
 #indicadores{display:grid;gap:18px}
 .filters{grid-template-columns:1fr 1.7fr 1fr 1.25fr auto auto auto;align-items:end;padding:15px;gap:10px}
 .filters button{padding:8px 11px}
-.metrics{grid-template-columns:repeat(4,1fr);align-items:stretch;gap:13px}
+.metrics{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:stretch;gap:13px}
 .metrics>div{padding:18px}
 .metrics>div:first-child{background:#123e4c;color:white}
 .metrics span,.metrics small{display:block;font-size:13px}
@@ -110,7 +110,7 @@ button.persona:hover{background:#f1faf9}
 .contacto{color:var(--ink)!important}
 .contacto a{color:var(--teal);font-weight:650}
 #encuesta.en-tarjeta{margin-top:12px}
-#encuesta.en-tarjeta .manual{display:none}
+#encuesta .manual{display:none}
 #encuesta.en-tarjeta .card{box-shadow:none;background:#fbfdfd;padding:16px}
 #encuesta.en-tarjeta .actions{margin:14px 0 10px}
 #filas tr.repetida{background:#fff6e5}
@@ -164,3 +164,55 @@ details{margin-top:5px;overflow-wrap:anywhere}
   .tools{flex-wrap:wrap}.filters{gap:7px}.chips label{font-size:12px}
   td,th{padding:8px 6px}
 }
+
+/* Teléfono con prefijo fijo +56 y ayuda del RUT */
+.fono{display:flex;align-items:stretch;margin-top:6px}
+.fono>span{display:grid;place-items:center;padding:0 10px;border:1px solid #cbdade;border-right:0;border-radius:8px 0 0 8px;background:#f1f5f6;color:var(--ink);font-weight:650}
+.fono input:not([type]){margin-top:0!important;border-radius:0 8px 8px 0}
+.ayuda{display:block;min-height:18px;margin-top:4px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.ayuda.ok{color:#176a52}.ayuda.error{color:#a3402c}
+#nuevo input.duda{border-color:#b34118;background:#ffede5}
+/* Reincidencia en la tarjeta: ícono y texto, no solo color */
+.persona .reincide{justify-self:start;margin-top:3px;font-size:12px;font-weight:650;color:#7a4a12;background:#fff1d6;border-radius:20px;padding:2px 9px}
+/* Skeletons: bloques con brillo mientras se espera a Supabase */
+.esq{display:block;position:relative;overflow:hidden;height:12px;border-radius:6px;background:#e4ecee}
+.esq:after{content:'';position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,#ffffffb3,transparent);animation:brillo 1.3s ease-in-out infinite}
+@keyframes brillo{to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){.esq:after{animation:none}}
+.esq.larga{width:85%}.esq.media{width:55%}.esq.corta{width:35%}.esq.valor{width:45%;height:26px;margin:10px 0}
+.esq-tile{display:grid;align-content:start;gap:8px;background:white!important;border:1px solid #dce6e8;border-radius:15px;padding:18px}
+.esq-lineas{display:grid;gap:14px;padding:14px 0}
+.esq-grafico{display:flex;align-items:flex-end;justify-content:space-around;gap:14px;height:190px;padding:14px 20px;border-bottom:1px solid #e3edec}
+.esq.barra{width:24px;border-radius:4px 4px 0 0}
+.esq.h1{height:20%}.esq.h2{height:38%}.esq.h3{height:55%}.esq.h4{height:72%}.esq.h5{height:90%}
+.esq-tarjeta{display:grid;gap:10px;padding:16px 15px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.esq-item{list-style:none;padding:6px 0}
+/* Consolidado mensual */
+.consolidado-filtros{grid-template-columns:minmax(170px,240px) minmax(0,1fr) auto;align-items:center}
+.consolidado-filtros .sub{margin:0}
+#consolidado{display:grid;gap:18px}
+.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpis small{line-height:1.45}
+.kpis .texto strong{font-size:19px;line-height:1.3;margin:6px 0 4px;letter-spacing:-.3px}
+.delta{display:block;font-style:normal;font-weight:650;margin-top:3px}
+.delta.mejor{color:#176a52}.delta.peor{color:#a3402c}
+.destacada .delta{color:#c8e5e8}.destacada .delta.mejor{color:#9be3c4}.destacada .delta.peor{color:#ffbfae}
+.hallazgos{margin:12px 0 0;padding-left:20px;display:grid;gap:10px;font-size:14px;color:var(--ink)}
+.grafico-tendencia{position:relative;margin-top:10px}
+.grafico-tendencia svg{display:block;width:100%;height:auto;font-size:12px;fill:var(--muted)}
+.grafico-tendencia .grilla{stroke:#e3edec;stroke-width:1}
+.grafico-tendencia .columna{fill:#9fcdc8}
+.grafico-tendencia .columna.actual{fill:var(--teal)}
+.grafico-tendencia .valor{fill:var(--ink);font-weight:700}
+.grafico-tendencia .meta{stroke:#526c77;stroke-width:1.5;stroke-dasharray:6 4;fill:none}
+.grafico-tendencia .meta-texto{fill:#3d5560;font-weight:650}
+.grafico-tendencia .zona{fill:transparent}
+.grafico-tendencia .mes{cursor:pointer;outline:none}
+.grafico-tendencia .mes:hover .zona,.grafico-tendencia .mes:focus-visible .zona{fill:#eef6f5}
+.grafico-tendencia .mes:focus-visible .zona{stroke:#4fa9dd;stroke-width:2}
+.grafico-tendencia .sd{font-size:11px}
+.tooltip{position:absolute;top:0;transform:translateX(-50%);display:grid;gap:2px;background:var(--ink);color:white;border-radius:8px;padding:7px 10px;font-size:12.5px;pointer-events:none;white-space:nowrap;box-shadow:0 4px 12px #0f3d4a33}
+.tooltip strong{font-size:15px}
+#evolucion [aria-current]{font-weight:800;text-decoration:underline}
+@media(max-width:1040px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:800px){.consolidado-filtros{grid-template-columns:minmax(0,1fr)}}

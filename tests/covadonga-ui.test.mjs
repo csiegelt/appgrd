@@ -9,12 +9,16 @@ const equipo={APPGRD_DB_PROJECT:'appcmst',APPGRD_DB_PREFIX:'appgrd_',APPGRD_DB_R
  COVADONGA_CITA_KEY:'b'.repeat(64),COVADONGA_DB:'cli'};
 test('Recepción revisa capturas y texto localmente, conserva contactos elegidos y registra una encuesta', {timeout:95000},async t=>{
   const sql=[], network=[], errors=[];
+  // Pausa una consulta para observar los skeletons mientras Supabase responde.
+  let pausa=null;
+  const pausar=texto=>{let soltar;pausa={texto,espera:new Promise(ok=>soltar=ok)};return ()=>{pausa=null;soltar();};};
   const db=new PGlite();
   t.after(()=>db.close());
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
   for(const file of ['001_encuesta','002_agenda'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
   const server=await startServer(0,{env:equipo,usageFile:null,covadongaQuery:async(_,statement)=>{
     sql.push(statement);
+    if(pausa&&statement.includes(pausa.texto))await pausa.espera;
     return (await db.query(statement)).rows[0].result;
   }});
   t.after(()=>new Promise(done=>server.close(done)));
@@ -23,6 +27,9 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   const page=await browser.newPage();
   page.setDefaultTimeout(12000);
   const origin='http://127.0.0.1:'+server.address().port;
+  // Agenda cargada por adelantado: primer día del mes siguiente en Chile (dentro de la ventana del consolidado).
+  const [y,m]=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'}).split('-').map(Number);
+  const proximo=new Date(Date.UTC(y,m,1)).toISOString().slice(0,10);
   page.on('request',r=>{if(!r.url().startsWith('data:image/svg+xml;base64,'))network.push({url:r.url(),payload:r.postData()||''});});
   page.on('pageerror',e=>errors.push(e.message));
   await page.setViewport({width:1390,height:1000});
@@ -47,11 +54,10 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   const shot=id=>page.screenshot({path:'test-results/covadonga-'+id+'.png',fullPage:true});
   assert.equal(await page.$eval('[data-campo=telefono]',e=>e.value),'+56900000000');
   await page.click('#cancelar');
-  await page.click('nav [data-go=registro]');
-  await shot('encuesta');
-  await page.click('nav [data-go=agenda]');
+  // La encuesta vive en las tarjetas de la agenda: el menú no tiene pestaña propia.
+  assert.deepEqual(await page.$$eval('nav button',b=>b.map(x=>x.textContent.trim())),['Agenda','Indicadores','Consolidado mensual']);
   await page.$eval('#box',e=>e.value='TEST1');
-  await page.$eval('#dia',e=>e.value='2027-02-01');
+  await page.$eval('#dia',(e,v)=>e.value=v,proximo);
   await page.select('#especialidad-agenda','Cardiología');
   assert.ok(existsSync('.local/ocr/spa.traineddata'),'Prepara el modelo de español.');
   await page.evaluate(async()=>{
@@ -117,7 +123,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal(await page.$eval('.persona',e=>e.getAttribute('aria-expanded')),'true');
   assert.ok(await page.$('.paciente .cuerpo #encuesta.en-tarjeta'));
   assert.equal(await page.$eval('[name=tipo]',e=>e.value),'nsp');
-  assert.match(await page.$eval('[name=cita]',e=>e.value),/^AG-2027-02-01-TEST1-0915-[A-Z2-9]{6}$/);
+  assert.match(await page.$eval('[name=cita]',e=>e.value),new RegExp('^AG-'+proximo+'-TEST1-0915-[A-Z2-9]{6}$'));
   await shot('agenda');
   await page.click('[value=agenda]');await page.click('[value=si]');await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('guardada'));
@@ -132,9 +138,25 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   // Ingreso individual y paciente repetido a la misma hora: ambos se agregan a la lista.
   await page.$eval('#nuevo [name=hora]',e=>e.value='11:45');
   await page.type('#nuevo [name=nombre]','Llegada De Prueba');
+  // RUT chileno: guion automático antes del dígito verificador y validación módulo 11.
+  await page.type('#nuevo [name=rut]','11.111.111-2');
+  assert.equal(await page.$eval('#nuevo [name=rut]',e=>e.value),'11111111-2');
+  assert.equal(await page.$eval('#rut-ayuda',e=>e.textContent),'El dígito verificador no corresponde.');
+  await page.click('#agregar');
+  assert.equal(await page.$eval('#nuevo [name=rut]',e=>e.validity.valid),false);
+  assert.equal(sql.filter(q=>q.startsWith('with written')).length,2);
+  await page.$eval('#nuevo [name=rut]',e=>{e.value='';});
+  await page.type('#nuevo [name=rut]','111111111');
+  assert.equal(await page.$eval('#nuevo [name=rut]',e=>e.value),'11111111-1');
+  assert.equal(await page.$eval('#rut-ayuda',e=>e.textContent),'RUT válido ✓');
+  // Teléfono: el prefijo +56 es fijo; un número pegado con +56 se normaliza.
+  await page.type('#nuevo [name=telefono]','+56 9 0000 0001');
+  assert.equal(await page.$eval('#nuevo [name=telefono]',e=>e.value),'9 0000 0001');
   await page.click('#agregar');
   await tarjetas(3);
   assert.match(await page.$eval('#mensaje',e=>e.textContent),/Llegada De Prueba quedó en la lista/);
+  assert.match(network.filter(r=>r.url.endsWith('/agenda/guardar')).at(-1).payload,/"rut":"11111111-1","telefono":"\+56900000001","estado":"Reservada"/);
+  assert.equal(await page.$eval('#rut-ayuda',e=>e.textContent),'');
   await page.evaluate(()=>{
     const dt=new DataTransfer();
     dt.setData('text/plain','09:15\tAbril Luna Del Valle 12345678-5\tNo asiste');
@@ -145,8 +167,15 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await tarjetas(4);
   assert.equal((await page.$$eval('.persona strong',e=>e.filter(x=>x.textContent.includes('Abril Luna Del Valle')).length)),2);
   assert.equal((await page.$$('.hecha')).length,1);
+  // El paciente repetido muestra su falta anterior y su encuesta suma un reincidente.
+  assert.deepEqual(await page.$$eval('.reincide',e=>e.map(x=>x.textContent)),['↻ Reincidente · 1 falta previa']);
+  await page.$$eval('.paciente',cards=>cards.find(c=>c.querySelector('.reincide')).querySelector('.persona').click());
+  await page.waitForSelector('.cuerpo #encuesta');
+  await page.click('[value=reincidente]');await page.click('[value=no]');await page.click('#guardar');
+  await page.waitForFunction(()=>document.querySelectorAll('.hecha').length===2&&document.querySelector('#mensaje').textContent.includes('guardada'));
   await page.click('nav [data-go=indicadores]');
   assert.match(await page.$eval('#pareto',e=>e.textContent),/Cambio de agenda/);
+  assert.match(await page.$eval('#resumen',e=>e.textContent),/Pacientes reincidentes1100,0 % de 1 pacientes con faltas/);
   await shot('indicadores');
   // Al recargar, la pestaña no conserva pacientes: vuelve a consultar el día de hoy.
   await page.reload();
@@ -156,23 +185,48 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('nav [data-go=indicadores]');
   await page.select('#tipo','anticipada');
   assert.match(await page.$eval('#pareto',e=>e.textContent),/Sin registros/);
-  await page.click('nav [data-go=medilink]');
-  await page.$eval('#cierre [name=mes]',e=>{e.value='2027-06';e.dispatchEvent(new Event('change'));});
-  for(const k of ['atendidas','nsp','anuladas'])await page.type('#cierre [name='+k+']','10');
-  await page.click('#mensual');
-  await page.waitForFunction(()=>document.querySelector('#historico').textContent.includes('66,67'));
+  // Consolidado mensual automático: 4 citas cargadas y 2 faltas en el mes siguiente.
+  await page.click('nav [data-go=consolidado]');
+  assert.equal(await page.$eval('#titulo',e=>e.textContent),'Consolidado mensual');
+  assert.equal(await page.$eval('#mes-consolidado',e=>e.value),proximo.slice(0,7));
+  const kpis=await page.$eval('#kpis',e=>e.innerText);
+  for(const texto of [/Tasa combinada\s*50,0 %/,/Sobre la meta de 12\s%/,/Citas agendadas\s*4/,/2 atendidas/,/Cupos perdidos\s*1/,/Reincidencia\s*100,0 %/,/Motivo principal\s*(Cambio de agenda|Paciente reincidente)/])
+    assert.match(kpis,texto);
+  assert.ok((await page.$$('#hallazgos li')).length>=3);
+  assert.equal((await page.$$('#tendencia .columna.actual')).length,1);
+  await page.$eval('#tendencia .mes',e=>e.focus());
+  assert.match(await page.$eval('#tendencia .tooltip:not([hidden])',e=>e.textContent),/50,0 %.*2 faltas de 4 citas/);
+  assert.match(await page.$eval('#evolucion',e=>e.textContent),/50,0 %/);
+  await shot('consolidado');
+  // Skeletons mientras se espera a Supabase: panel y lista del día.
+  let soltar=pausar("'panel',public.appgrd_covadonga_panel()");
+  await page.click('#actualizar-consolidado');
+  await page.waitForSelector('#consolidado[aria-busy=true] #kpis .esq-tile');
+  assert.ok(await page.$('#tendencia .esq-grafico'));
+  await shot('skeleton');
+  soltar();
+  await page.waitForSelector('#kpis .kpis');
+  assert.equal(await page.$('#consolidado[aria-busy]'),null);
+  await page.click('nav [data-go=agenda]');
+  await page.waitForSelector('#guardar:enabled');
+  soltar=pausar("'dia',coalesce");
+  await page.$eval('#dia',(e,v)=>{e.value=v;e.dispatchEvent(new Event('change'));},proximo);
+  await page.waitForSelector('#lista[aria-busy=true] .esq-tarjeta');
+  soltar();
+  await tarjetas(4);
+  assert.equal(await page.$('#lista .esq-tarjeta'),null);
   await page.setViewport({width:375,height:810});
-  for(const v of ['indicadores','agenda','registro','medilink']){
+  for(const v of ['indicadores','agenda','consolidado']){
     await page.click('nav [data-go='+v+']');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,v);
-    if(v==='registro')await shot('movil');
+    if(v==='consolidado')await shot('movil');
   }
   await page.click('nav [data-go=agenda]');
   await page.$eval('#nuevo [name=hora]',e=>e.value='12:10');
   await page.type('#nuevo [name=nombre]','Ejemplo Movil');
   await page.click('#agregar');
-  await page.waitForSelector('.persona');
-  await page.click('.persona');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.persona')].some(b=>b.textContent.includes('Ejemplo Movil')));
+  await page.$$eval('.persona',b=>b.find(x=>x.textContent.includes('Ejemplo Movil')).click());
   await page.waitForSelector('.cuerpo #encuesta');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,'tarjeta desplegada');
   await shot('movil-agenda');

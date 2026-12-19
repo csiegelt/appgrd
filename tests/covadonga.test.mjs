@@ -6,8 +6,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
 import { run, statement, inspection } from '../scripts/covadonga-db.mjs';
 import { covadongaAPI } from '../lib/covadonga.mjs';
-import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades } from '../js/covadonga-datos.js';
-import { filas, rutValido, validarFila } from '../js/covadonga-filas.js';
+import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos } from '../js/covadonga-datos.js';
+import { filas, rutValido, validarFila, formatearRut, formatearFono } from '../js/covadonga-filas.js';
 import { safePath } from '../scripts/ai/review-core.mjs';
 
 const fixture = { cita:'TEST-23', tipo:'nsp', edad:'30–44', mes:'2027-01', especialidad:'Cardiología',
@@ -39,6 +39,23 @@ test('Pareto ponderado, sin doble conteo de no respuesta, filtros, eventos por g
   assert.equal(analizar(rows,{tipo:'anticipada'}).total,5);
   for(const f of [{mes:'2026-12'},{edad:'0–17'},{especialidad:'Pediatría'}]) assert.equal(analizar(rows,f).total,0);
 });
+test('consolidado mensual automático y reincidencia por paciente',()=>{
+  const eventos=[{p:1,mes:'2027-01',tipo:'nsp'},{p:1,mes:'2027-02',tipo:'tardia'},{p:2,mes:'2027-02',tipo:'nsp'},
+    {p:2,mes:'2027-02',tipo:'anticipada'},{p:3,mes:'2027-02',tipo:'nsp'},{p:3,mes:'2027-02',tipo:'nsp'}];
+  assert.deepEqual(reincidencia(eventos,'2027-02'),{pacientes:3,reincidentes:2,pct:200/3,eventos:4,concentracion:75,maximo:2});
+  assert.equal(reincidencia(eventos,'2027-01').reincidentes,0);
+  assert.equal(reincidencia([]).pct,null);
+  const rows=[{...fixture,mes:'2027-02',motivo:'agenda',n:3,recuperacion:'si'},{...fixture,mes:'2027-02',tipo:'tardia',motivo:'no_contesta',n:1},
+    {...fixture,mes:'2027-02',tipo:'anticipada',motivo:'duplicada',n:4},{...fixture,mes:'2027-01',n:2}];
+  const [enero,febrero]=consolidar(rows,[{mes:'2027-02',n:40},{mes:'2027-03',n:0}],eventos);
+  assert.deepEqual({...febrero,motivo:febrero.motivo.id},{mes:'2027-02',agendadas:40,completa:true,atendidas:32,nsp:3,tardias:1,anticipadas:4,faltas:4,
+    recuperados:3,verificados:3,perdidos:1,recuperadosPct:75,contacto:75,nspPct:300/35,combinada:400/36,motivo:'agenda',
+    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75});
+  // Sin agenda cargada no hay denominador: las tasas quedan vacías y se pide cargarla.
+  assert.equal(enero.completa,false);assert.equal(enero.combinada,null);assert.equal(enero.atendidas,null);
+  assert.match(hallazgos(enero).join(' '),/No hay agenda cargada/);
+  assert.match(hallazgos(febrero,enero).join(' '),/dentro de la meta.*Cambio de agenda.*2 pacientes reinciden.*75,0 %/);
+});
 const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
 const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};
 test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=>{
@@ -54,6 +71,11 @@ test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=
   ])assert.deepEqual(filas(texto),[cita]);
   assert.deepEqual(filas('09:45 Otro Ejemplo | Anulada'),[{hora:'09:45',nombre:'Otro Ejemplo',estado:'Anulada',rut:'',telefono:''}]);
   assert.equal(rutValido('12.345.678-5'),true);
+  // RUT con guion antes del dígito verificador y teléfono sin +56, agrupado.
+  for(const [entrada,rut] of [['123456785','12345678-5'],['12.345.678-k','12345678-K'],['1','1'],['00111111111','11111111-1'],['k12','1-2'],['12345678901','12345678-9']])
+    assert.equal(formatearRut(entrada),rut,entrada);
+  for(const [entrada,fono] of [['912345678','9 1234 5678'],['+56 9 1234 5678','9 1234 5678'],['56912345678','9 1234 5678'],['2 2345','2 2345'],['9123456789','9 1234 5678']])
+    assert.equal(formatearFono(entrada),fono,entrada);
   assert.throws(()=>filas('09:45 Ejemplo\n'.repeat(101)));
   for(const bad of [{rut:'12345678-0'},{telefono:'111'},{dia:'2027-02-29'},{box:'x/'},{estado:'X'},{nombre:'<b>Nombre</b>'}]){
     assert.throws(()=>validarFila({...registro,...bad}));
@@ -120,7 +142,8 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   }
   for(const route of ['entrar','salir'])assert.equal((await send(route,{password:'x'})).status,404);
   assert.equal(calls,0);
-  assert.equal((await send('panel')).status,200);
+  const vacio=await (await send('panel')).json();
+  assert.deepEqual([vacio.citas,vacio.reincidencia],[[],[]]);
   assert.equal((await send('encuestas',{...fixture,otro:'555'})).status,400);
   assert.equal((await send('encuestas',fixture)).status,201);
   assert.equal((await send('encuestas',{...fixture,cita:' test-23 '})).status,409);
@@ -147,16 +170,34 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   const delDia=async()=>(await (await send('agenda/dia',fecha)).json());
   const primero=await delDia();
   assert.equal(primero.length,2);
-  assert.deepEqual(primero.find(r=>r.cita===id),{...registro,cita:id,hecha:false,tipo:null});
-  assert.match(primero.find(r=>r.cita!==id).cita,/^AG-2027-01-01-A-0810-[A-Z2-9]{6}$/);
+  assert.deepEqual(primero.find(r=>r.cita===id),{...registro,cita:id,hecha:false,tipo:null,previas:0});
+  const otra=primero.find(r=>r.cita!==id).cita;
+  assert.match(otra,/^AG-2027-01-01-A-0810-[A-Z2-9]{6}$/);
   assert.deepEqual(await (await send('agenda/dia',{dia:'2027-01-02'})).json(),[]);
   assert.equal((await send('encuestas',{...fixture,cita:id})).status,201);
   const conEncuesta=(await delDia()).find(r=>r.cita===id);
-  assert.equal(conEncuesta.hecha,true);assert.equal(conEncuesta.tipo,fixture.tipo);
-  assert.equal((await delDia()).filter(r=>r.hecha).length,1);
-  assert.doesNotMatch(await (await send('panel')).text(),/Abril|12345678-5|56900000000|cifrado/);
+  assert.equal(conEncuesta.hecha,true);assert.equal(conEncuesta.tipo,fixture.tipo);assert.equal(conEncuesta.previas,0);
+  // El mismo RUT en otra cita del día cuenta como falta previa: el paciente reincide.
+  assert.equal((await delDia()).find(r=>r.cita===otra).previas,1);
+  assert.equal((await send('encuestas',{...fixture,cita:otra,motivo:'reincidente'})).status,201);
+  assert.deepEqual((await delDia()).map(r=>[r.hecha,r.previas]),[[true,1],[true,1]]);
+  // Citas por mes con los índices de cada día (ventana móvil), sin descifrar la agenda.
+  const hoy=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'});
+  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,dia:hoy}]})).json(),1);
+  const resumen=await send('panel'), texto=await resumen.text(), conCitas=JSON.parse(texto);
+  assert.doesNotMatch(texto,/Abril|12345678-5|56900000000|cifrado|cita_hash|AG-/);
+  // El día de hoy siempre entra; el registro de enero de 2027 solo mientras esté en la ventana.
+  assert.deepEqual(conCitas.citas.find(c=>c.mes===hoy.slice(0,7)),{mes:hoy.slice(0,7),n:1});
+  assert.ok(conCitas.citas.every(c=>c.mes===hoy.slice(0,7)||c.mes===fixture.mes&&c.n===2));
+  assert.equal(conCitas.reincidencia.length,2);
+  assert.equal(new Set(conCitas.reincidencia.map(e=>e.p)).size,1);
+  assert.equal(reincidencia(conCitas.reincidencia,fixture.mes).reincidentes,1);
   await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64) where cita_hash=(select min(cita_hash) from public.appgrd_covadonga_agenda)");
   assert.equal((await send('agenda/dia',fecha)).status,503);
+  // Contenido cifrado intercambiado entre citas con encuesta: el historial no se acepta.
+  assert.equal((await send('panel')).status,200);
+  await db.exec("update public.appgrd_covadonga_agenda a set cifrado=b.cifrado from public.appgrd_covadonga_agenda b where a.dia_hash=b.dia_hash and a.cita_hash<>b.cita_hash and a.cita_hash in (select cita_hash from public.appgrd_covadonga_encuestas)");
+  assert.equal((await send('panel')).status,503);
   for(const [i,motivo] of Object.keys(motivos).entries()) {
     const {cita,...data}=encuesta({...fixture,motivo,edad:edades[i%edades.length],especialidad:especialidades[i]});
     assert.equal(await result(statement('encuestas',{...data,cita_hash:String(i).padStart(64,'0')})),true);

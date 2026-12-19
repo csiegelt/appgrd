@@ -1,5 +1,5 @@
 import { especialidades, eventos } from './covadonga-datos.js';
-import { filas, estados, desdeOCR, validarFila, rutValido, telefonos } from './covadonga-filas.js';
+import { filas, estados, desdeOCR, validarFila, rutValido, telefonos, formatearRut, formatearFono } from './covadonga-filas.js';
 import { reconocer } from './covadonga-ocr.js';
 
 const $ = id => document.getElementById(id);
@@ -17,7 +17,7 @@ const celda = (tag, text) => {
 export function agenda({encuesta, modo, operar, api, avisar}) {
   // abierto: día cuya lista se consultó. La agenda no guarda estados; el estado final viene de la encuesta.
   // desplegada: cita con la tarjeta abierta. preparada: cita cargada en el formulario.
-  let lista=[], abierto='', lectura, controles=[], prueba=[], desplegada=null, preparada=null;
+  let lista=[], abierto='', lectura, controles=[], prueba=[], desplegada=null, preparada=null, cargandoDia=false;
   const dia=()=>$('dia').value, nuevo=$('nuevo');
   $('dia').value=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'});
   $('especialidad-agenda').value = especialidades.at(-1);
@@ -34,6 +34,12 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       celda('small',[r.box,r.especialidad,...(r.estado==='Reservada'?[]:['Medilink: '+r.estado])].join(' · ')));
     const marca=celda('span',r.hecha?`${eventos[r.tipo]||'Encuesta registrada'} ✓`:'Sin encuesta');
     marca.className='marca';
+    // Reincidencia: faltas anteriores del mismo paciente (por RUT o nombre), con ícono y texto.
+    if(r.previas>0){
+      const reincide=celda('span',`↻ Reincidente · ${cantidad(r.previas,'falta previa','faltas previas')}`);
+      reincide.className='reincide';
+      datos.append(reincide);
+    }
     head.append(datos,marca);
     head.onclick=()=>{
       desplegada=abierta?null:r.cita;render();
@@ -55,6 +61,15 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
     return card;
   }
   function render() {
+    if(cargandoDia){
+      // Skeleton mientras llega la lista del día desde Supabase.
+      if(preparada){preparada=null;encuesta.cerrar();}
+      $('lista').setAttribute('aria-busy','true');
+      const fila=()=>{const t=celda('div');t.className='esq-tarjeta';t.setAttribute('aria-hidden','true');
+        t.innerHTML='<span class="esq larga"></span><span class="esq media"></span>';return t;};
+      return $('lista').replaceChildren(celda('p','Cargando pacientes del día…'),fila(),fila(),fila());
+    }
+    $('lista').removeAttribute('aria-busy');
     const q=normal($('buscar').value);
     const rows=lista.filter(r=>normal([r.nombre,r.rut,r.telefono,r.hora,r.box,r.especialidad].join(' ')).includes(q));
     $('lista').replaceChildren(celda('p',lista.length?`${cantidad(rows.length,'paciente','pacientes')} · ${lista.filter(r=>r.hecha).length} con encuesta`
@@ -156,7 +171,11 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       e.preventDefault();leerTexto(/<tr\b/i.test(markup)?markup:txt);
     }else if(file){e.preventDefault();cargar(file);}
   });
-  $('filas').oninput=actualizarSeleccion;
+  $('filas').oninput=e=>{
+    if(e.target.dataset.campo==='rut')e.target.value=formatearRut(e.target.value);
+    actualizarSeleccion();
+  };
+  $('filas').onchange=e=>{if(e.target.dataset.campo==='telefono')e.target.value=telefonos(e.target.value);};
   $('procesar').onclick=()=>leerTexto($('texto').value);
   $('elegir').onclick=()=>$('archivo').click();
   $('archivo').onchange=e=>{cargar(e.target.files[0]);e.target.value='';};
@@ -166,9 +185,16 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
   $('dia').onchange=()=>{lista=[];abierto='';desplegada=null;render();actualizarSeleccion();entrar();};
   $('cancelar').onclick=()=>{if(controles.length<2||confirm('¿Descartar todas las filas en revisión?'))resetLectura();};
   async function abrir(){
-    const fecha=dia();
-    const data=modo()==='demo'?prueba.filter(r=>r.dia===fecha):await api('agenda/dia',{dia:fecha});
-    if(fecha===dia()){lista=data;abierto=fecha;render();actualizarSeleccion();}
+    const fecha=dia(), esperar=modo()!=='demo'&&abierto!==fecha;
+    if(esperar){cargandoDia=true;render();}
+    let data;
+    try {data=modo()==='demo'?prueba.filter(r=>r.dia===fecha):await api('agenda/dia',{dia:fecha});}
+    catch(e) {if(esperar){cargandoDia=false;render();}throw e;}
+    cargandoDia=false;
+    if(modo()==='demo')for(const r of data)r.previas=prueba.filter(p=>p!==r&&p.hecha&&p.tipo!=='anticipada'&&p.dia<=r.dia&&
+      (r.rut?p.rut===r.rut:!p.rut&&normal(p.nombre)===normal(r.nombre))).length;
+    if(fecha===dia()){lista=data;abierto=fecha;}
+    render();actualizarSeleccion();
   }
   // Con sesión, al llegar a la agenda se consulta el día elegido.
   function entrar(){
@@ -219,6 +245,22 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
   // Ingreso individual de quienes llegan o agendan durante el día.
   let individual=null;
   nuevo.oninput=()=>{individual=null;};
+  // RUT con guion antes del dígito verificador y validación chilena (módulo 11) al escribir.
+  nuevo.elements.rut.addEventListener('input',()=>{
+    const campo=nuevo.elements.rut, v=campo.value=formatearRut(campo.value), completo=/^\d{7,8}-[\dK]$/.test(v);
+    const valido=completo&&rutValido(v);
+    campo.setCustomValidity(v&&!valido?'Revisa el RUT: debe tener 7 u 8 dígitos y un dígito verificador correcto, como 12345678-5.':'');
+    campo.classList.toggle('duda',completo&&!valido);
+    $('rut-ayuda').textContent=!completo?'':valido?'RUT válido ✓':'El dígito verificador no corresponde.';
+    $('rut-ayuda').className='ayuda'+(completo?valido?' ok':' error':'');
+  });
+  // Teléfono chileno: se escribe sin +56 y se agrupa como 9 1234 5678.
+  nuevo.elements.telefono.addEventListener('input',()=>{
+    const campo=nuevo.elements.telefono, digitos=(campo.value=formatearFono(campo.value)).replace(/\D/g,'');
+    campo.setCustomValidity(digitos&&!/^[2-9]\d{8}$/.test(digitos)?'Ingresa los 9 dígitos después de +56, por ejemplo 9 1234 5678.':'');
+  });
+  nuevo.onreset=()=>{$('rut-ayuda').textContent='';$('rut-ayuda').className='ayuda';nuevo.elements.rut.classList.remove('duda');
+    for(const c of [nuevo.elements.rut,nuevo.elements.telefono])c.setCustomValidity('');};
   nuevo.onsubmit=e=>{
     e.preventDefault();
     if(!acceso()||!['dia','box','especialidad-agenda'].every(id=>$(id).reportValidity()))return;
@@ -226,7 +268,8 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
     let r;
     try {
       r=validarFila({dia:dia(),box:$('box').value,especialidad:$('especialidad-agenda').value,cita:individual,
-        hora:f.hora.value,nombre:f.nombre.value,rut:f.rut.value,telefono:f.telefono.value,estado:'Reservada'});
+        hora:f.hora.value,nombre:f.nombre.value,rut:f.rut.value,estado:'Reservada',
+        telefono:f.telefono.value.trim()?'+56'+f.telefono.value.replace(/\D/g,''):''});
     } catch(err) {return avisar(err.message,true);}
     individual=r.cita;
     guardar([r],n=>{
@@ -241,7 +284,12 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
   $('vaciar').onclick=()=>{if(confirm('¿Limpiar la pantalla? Los datos guardados en Supabase se conservan.'))limpiar();};
   render();
   return {limpiar, actualizarSeleccion, entrar,
-    marcar(r,tipo){r.hecha=true;r.tipo=tipo;render();},
+    marcar(r,tipo){
+      r.hecha=true;r.tipo=tipo;
+      // La nueva falta cuenta como previa en las otras citas del mismo paciente (RUT o nombre).
+      if(tipo!=='anticipada')for(const o of lista)if(o!==r&&o.dia>=r.dia&&(r.rut?o.rut===r.rut:!o.rut&&normal(o.nombre)===normal(r.nombre)))o.previas=(o.previas||0)+1;
+      render();
+    },
     cerrar(){if(desplegada){desplegada=null;render();}},
     enfocar(){$('lista').querySelector('[aria-expanded=true]')?.focus();}};
 }
