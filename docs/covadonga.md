@@ -148,7 +148,15 @@ Tab se ve el detalle, y la tabla repite los datos. Los motivos se nombran con
 las opciones vigentes de Configuración. El interruptor incluye o excluye rechazos y llamadas sin
 respuesta. Una característica verificable de la agenda no demuestra por sí sola
 por qué faltó una persona. Las tablas por edad y especialidad cuentan eventos
-de la muestra. El CSV omite nombres, códigos y texto libre.
+de la muestra, con su valor no percibido. El CSV omite nombres, códigos y texto libre.
+
+Las tarjetas de Indicadores son seis:
+- **Faltas registradas**: NSP y anulaciones tardías o posteriores, o el evento
+  elegido en el filtro. Debajo dice cuántas encuestas hay con esos filtros y
+  cuántas son «Asistió», para que cuadre con lo ingresado.
+- **Inasistencias**: los NSP.
+- **Valor no percibido**: se calcula igual que en el consolidado, con los filtros.
+- **Sin respuesta**, **Cupos recuperados** y **Pacientes reincidentes**.
 
 **Pacientes reincidentes** cuenta a quienes tienen una falta en el período y
 suman dos o más faltas hasta ese mes. Se reconoce al paciente por RUT o, si
@@ -165,8 +173,10 @@ consultar Supabase.
 - **Citas agendadas**: citas cargadas en la agenda del mes. Se cuentan con los
   índices HMAC de cada día, sin descifrar la agenda, en una ventana de 24 meses
   atrás hasta el fin del mes siguiente.
-- **Atendidas (estimadas)**: citas sin encuesta de NSP ni anulación, porque el
-  estado final solo existe en la encuesta.
+- **Atendidas (estimadas)**: citas con «Asistió» más las citas sin encuesta,
+  que se suponen atendidas porque el estado final solo existe en la encuesta.
+  La tarjeta muestra ambas partes, por ejemplo «21 atendidas: 2 con «Asistió» y
+  19 sin encuesta». Registrar «Asistió» hace exacto el estimado.
 - **Tasa NSP** y **tasa combinada**: mismas fórmulas de abajo, con atendidas
   estimadas. La combinada se compara con la meta preliminar de 12 %.
 - **Cupos perdidos** = faltas − cupos que otra persona ocupó.
@@ -175,13 +185,29 @@ consultar Supabase.
 - **Contactabilidad** = faltas en que se habló con el paciente (excluye
   «No contesta» y «Teléfono erróneo»).
 - **Motivo principal**: primer motivo del Pareto del mes, con una acción sugerida.
-- **Valor perdido**: suma del valor de las faltas cuyo cupo no se recuperó. Indica
-  cuántas faltas tienen valor registrado; las que no lo tienen no suman.
+- **Valor no percibido**: lo que se dejó de cobrar por las faltas (NSP y
+  anulaciones con menos de 24 h o después del inicio) cuyo cupo no se recuperó.
+  Se usa el valor registrado en la encuesta. Si no lo tiene, se estima y se marca
+  con «≈», en este orden:
+  - **Con prestación**: su valor en Configuración o, si no tiene, el promedio
+    cobrado por ella en «Asistió».
+  - **Sin prestación**: el valor de la consulta de su especialidad en
+    Configuración. Si falta, el promedio cobrado en consultas de esa especialidad
+    en «Asistió» y, por último, el de las consultas para todas las especialidades
+    (por ejemplo, «Control médico»).
+
+  Nunca se usa el precio de otra especialidad. La tarjeta separa lo registrado,
+  lo estimado y las faltas sin ninguna referencia. **Lectura para decidir** nombra
+  las prestaciones a las que conviene agregar valor en Configuración para
+  estimarlas.
 - **Atenciones registradas**: encuestas «Asistió» y el valor de esas prestaciones.
 - **Prestaciones del mes**: tabla con la categoría, asistencias, faltas, valor
-  atendido y valor perdido por prestación, ordenada por valor perdido.
+  atendido y valor no percibido por prestación, ordenada por valor no percibido.
 - **Por categoría** y **Por profesional**: los mismos totales agrupados.
-  **Lectura para decidir** indica qué categoría concentra el valor perdido.
+  **Lectura para decidir** indica qué categoría concentra el valor no percibido.
+- **Totales**: cada tabla termina en una fila **Total** igual a las tarjetas.
+  Las encuestas sin prestación o sin profesional van en su propia fila, «Sin
+  prestación» o «Sin profesional».
 - **Preguntas adicionales**: por cada opción, encuestas, faltas (NSP y
   anulaciones con menos de 24 h o después del inicio) y porcentaje de faltas,
   con una barra que separa las faltas del resto. Las preguntas de número
@@ -372,7 +398,12 @@ pregunta obligatoria pendiente. Una prueba unitaria comprueba que una conexión
 cerrada por el pooler se reintenta una sola vez con otra conexión y que los
 errores de la consulta no se repiten; otra, que el aviso trae la operación y el
 código, sin el texto de la base. La prueba de interfaz simula una falla de
-Supabase al pulsar «✓ Asistió» y comprueba el aviso en la tarjeta.
+Supabase al pulsar «✓ Asistió» y comprueba el aviso en la tarjeta. Otra prueba unitaria comprueba el valor no percibido:
+registrado y estimado en cada orden de referencia, sin valorizar los cupos
+recuperados, las anulaciones anticipadas ni «Asistió». También comprueba que las
+filas de cada tabla sumen lo mismo que las tarjetas y qué valor pide configurar
+cuando no hay referencia. La prueba de interfaz revisa la fila Total de las tablas
+y las tarjetas de Indicadores.
 Las pruebas usan datos ficticios y base en memoria. Las pruebas de interfaz se
 ejecutan desde `D:\` en mayúscula: con la ruta en minúscula el servidor local
 rechaza los archivos estáticos.

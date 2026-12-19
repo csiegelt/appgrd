@@ -1,5 +1,5 @@
 import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, analizar, tasas, reincidencia, consolidar, hallazgos, meta, pesos,
-  categorias, catalogoInicial, editarCatalogo, configEncuesta, seAplica, resumenRespuestas, aplicaPregunta, opcionesSiNo, porcentaje } from './covadonga-datos.js';
+  categorias, catalogoInicial, editarCatalogo, configEncuesta, seAplica, resumenRespuestas, aplicaPregunta, opcionesSiNo, porcentaje, tarifario } from './covadonga-datos.js';
 import { agenda } from './covadonga-agenda.js';
 import { configuracion } from './covadonga-config.js';
 import { combo } from './covadonga-combo.js';
@@ -10,6 +10,11 @@ const pct = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL',{minimumFr
 const pct1 = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL',{minimumFractionDigits:1,maximumFractionDigits:1})+' %';
 const num = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL');
 const dec = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL',{maximumFractionDigits:1});
+const cantidad = (n,uno,varios)=>num(n)+' '+(n===1?uno:varios);
+// Valor no percibido: «≈» cuando incluye estimaciones, y su detalle (registrado, estimado y faltas sin valor).
+const valorTexto = (v,estimado)=>(estimado?'≈ ':'')+pesos(v);
+const detalleValor = v=>v.valorEstimado||v.sinValor?[v.valorRegistrado?`${pesos(v.valorRegistrado)} registrado`:'',v.valorEstimado?`${pesos(v.valorEstimado)} estimado`:'',
+  v.sinValor?`${cantidad(v.sinValor,'falta','faltas')} sin valor`:''].filter(Boolean).join(' · '):'Valor registrado en las encuestas';
 const hoy = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'}), mes = hoy.slice(0,7);
 const nombreMes = m=>{const [y,n]=m.split('-').map(Number);return new Date(y,n-1,1).toLocaleDateString('es-CL',{month:'short',year:'numeric'}).replace('.','');};
 const form=$('encuesta'), field=k=>form.elements.namedItem(k);
@@ -38,7 +43,7 @@ options($('especialidad-agenda'),especialidades,'Seleccionar');
 options(field('tipo'),eventos,'Seleccionar evento');
 options($('edad'),edades,'Todas las edades');
 options($('especialidad'),especialidades,'Todas');
-options($('tipo'),Object.fromEntries(Object.entries(eventos).filter(([k])=>k!=='asistio')),'Eventos del proyecto');
+options($('tipo'),Object.fromEntries(Object.entries(eventos).filter(([k])=>k!=='asistio')),'Todas las faltas');
 options(field('profesional'),[],'Sin dato');
 options($('profesional-agenda'),[],'Sin asignar');
 $('recuperacion').innerHTML=Object.entries(recuperaciones).map(([id,v])=>`<label><input type="radio" name="recuperacion" value="${id}" ${id==='pendiente'?'checked':''}>${v}</label>`).join('');
@@ -521,14 +526,14 @@ function guardarEncuesta(paciente,row,rapida=false){
   },!rapida).then(()=>{if(guardada)turnos.enfocar(rapida?paciente.cita:undefined);return guardada;});
 }
 
-const tabla=(cols,rows)=>`<div class="table"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const tabla=(cols,rows,pie)=>`<div class="table"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody>${pie?`<tfoot><tr>${pie.map(v=>`<td>${v}</td>`).join('')}</tr></tfoot>`:''}</table></div>`;
 const vacio='<p class="empty">Sin registros para esta selección.</p>';
 // Una barra por grupo (total de eventos), además de los números de la tabla.
 function desglose(rows){
   if(!rows.length)return vacio;
   const max=Math.max(1,...rows.map(r=>r.nsp+r.anuladas));
-  return tabla(['Grupo','NSP','Anulaciones','Total','<span class="sr">Distribución</span>'],rows.map(r=>[html(r.nombre),r.nsp,r.anuladas,r.nsp+r.anuladas,
-    `<span class="barra simple" aria-hidden="true"><i data-w="${100*(r.nsp+r.anuladas)/max}"></i></span>`]));
+  return tabla(['Grupo','NSP','Anulaciones','Total','Valor no percibido','<span class="sr">Distribución</span>'],rows.map(r=>[html(r.nombre),r.nsp,r.anuladas,r.nsp+r.anuladas,
+    valorTexto(r.valor,r.estimado),`<span class="barra simple" aria-hidden="true"><i data-w="${100*(r.nsp+r.anuladas)/max}"></i></span>`]));
 }
 // Los anchos de las barras se fijan por CSSOM: la política de seguridad no admite estilos en línea.
 function anchos(raiz){for(const el of raiz.querySelectorAll('[data-w]'))el.style.width=Math.max(0,Math.min(100,+el.dataset.w))+'%';}
@@ -554,9 +559,13 @@ function esqueletoPanel(){
 function panel(){
   if(cargandoPanel) return esqueletoPanel();
   for(const id of ['indicadores','consolidado'])$(id).removeAttribute('aria-busy');
-  const cfg=cfgEnc(), f=filtros(), a=analizar(datos.encuestas,f,cfg), filas=consolidar(datos.encuestas,datos.citas,datos.reincidencia,cfg);
+  const cfg=cfgEnc(), f=filtros(), tarifa=tarifario(catalogo,datos.encuestas), a=analizar(datos.encuestas,f,cfg,tarifa), filas=consolidar(datos.encuestas,datos.citas,datos.reincidencia,cfg,tarifa);
   const re=reincidencia(datos.reincidencia,f.mes);
-  $('resumen').innerHTML=`<div class="metrics">${kpi('Citas registradas',a.total,'Una encuesta por cita')+kpi('Inasistencias',a.nsp,`${a.anuladas} anulaciones`)+kpi('Sin respuesta',a.sinContacto+a.rechazo,`${a.sinContacto} no contestan · ${a.rechazo} rechazos`)+kpi('Cupos recuperados',a.recuperados,`De ${a.verificados} verificados`)+
+  // Las faltas del filtro y, debajo, todas las encuestas registradas con esos filtros (incluidas las de «Asistió»).
+  $('resumen').innerHTML=`<div class="metrics">${kpi(f.tipo?html(eventos[f.tipo]):'Faltas registradas',a.total,`De ${cantidad(a.encuestas,'encuesta','encuestas')} · ${num(a.asistio)} «Asistió»`)+
+    kpi('Inasistencias',a.nsp,cantidad(a.anuladas,'anulación','anulaciones'))+
+    kpi('Valor no percibido',valorTexto(a.valorPerdido,a.valorEstimado),f.tipo==='anticipada'?'No se valoriza: el cupo se pudo reasignar':a.total?detalleValor(a):'Sin faltas con estos filtros')+
+    kpi('Sin respuesta',a.sinContacto+a.rechazo,`${a.sinContacto} no contestan · ${a.rechazo} rechazos`)+kpi('Cupos recuperados',a.recuperados,`De ${a.verificados} verificados`)+
     kpi('Pacientes reincidentes',re.reincidentes,re.pacientes?`${pct1(re.pct)} de ${re.pacientes} pacientes con faltas${f.mes?' en el mes':''}`:'Sin faltas de pacientes de la agenda')}</div>`;
   $('base').textContent=`${a.base} de ${a.total} registros · Barras de frecuencia y línea de porcentaje acumulado. ${f.tipo?'':'Se excluyen anulaciones con 24 h o más.'}`;
   pareto(a.pareto);
@@ -588,11 +597,11 @@ function consolidado(filas){
   $('kpis').innerHTML=`<div class="metrics kpis">${
     kpi('Tasa combinada',pct1(m.combinada),`${m.combinada===null?'Falta la agenda completa del mes':sobre?'▲ Sobre la meta de '+meta+'\u00a0%':'✓ Dentro de la meta de '+meta+'\u00a0%'}${delta(m.combinada,ant('combinada'),true,'pp')}`,'destacada')+
     kpi('Tasa NSP',pct1(m.nspPct),`${m.nsp} no asistieron${delta(m.nspPct,ant('nspPct'),true,'pp')}`)+
-    kpi('Citas agendadas',num(m.agendadas),`${m.atendidas===null?'—':num(m.atendidas)} atendidas (estimado)${delta(m.agendadas,ant('agendadas'),false,'')}`)+
+    kpi('Citas agendadas',num(m.agendadas),`${m.atendidas===null?'Atendidas: falta la agenda completa del mes':`${num(m.atendidas)} atendidas: ${num(m.asistencias)} con «Asistió» y ${num(m.sinEncuesta)} sin encuesta`}${delta(m.agendadas,ant('agendadas'),false,'')}`)+
     kpi('Cupos perdidos',num(m.perdidos),`${m.faltas} faltas · ${m.recuperados} recuperados${delta(m.perdidos,ant('perdidos'),true,'')}`)+
     kpi('Cupos recuperados',pct1(m.recuperadosPct),`${m.verificados} de ${m.faltas} faltas verificadas${delta(m.recuperadosPct,ant('recuperadosPct'),false,'pp')}`)+
     kpi('Reincidencia',pct1(m.reincidenciaPct),`${m.reincidentes} de ${m.pacientes} pacientes con faltas${delta(m.reincidenciaPct,ant('reincidenciaPct'),true,'pp')}`)+
-    kpi('Valor perdido',pesos(m.valorPerdido),`${m.faltas?`${m.faltas-m.sinValor} de ${m.faltas} faltas con valor`:'Sin faltas en el mes'}${delta(m.valorPerdido,ant('valorPerdido'),true,'$')}`)+
+    kpi('Valor no percibido',valorTexto(m.valorPerdido,m.valorEstimado),`${m.faltas?detalleValor(m):'Sin faltas en el mes'}${delta(m.valorPerdido,ant('valorPerdido'),true,'$')}`)+
     kpi('Atenciones registradas',num(m.asistencias),`Encuestas «Asistió» · ${pesos(m.valorAtendido)}${delta(m.asistencias,ant('asistencias'),false,'')}`)+
     kpi('Contactabilidad',pct1(m.contacto),`Faltas en que se habló con el paciente${delta(m.contacto,ant('contacto'),false,'pp')}`)+
     kpi('Motivo principal',m.motivo?html(m.motivo.nombre):'Sin motivo',m.motivo?`${pct1(m.motivo.parte)} de las faltas con motivo`:'Registra encuestas con motivo','texto')
@@ -600,16 +609,18 @@ function consolidado(filas){
   $('hallazgos').replaceChildren(...hallazgos(m,p).map(t=>Object.assign(document.createElement('li'),{textContent:t})));
   tendencia(filas.slice(-12),m.mes);
   // Prestación con su categoría (etiqueta con texto), y los mismos totales por categoría y por profesional.
-  const grupos=(rows,primera,nombre=p=>html(p.nombre))=>tabla([primera,'Asistió','Faltas','Valor atendido','Valor perdido'],
-    rows.map(p=>[nombre(p),num(p.asistio),num(p.faltas),pesos(p.valorAtendido),pesos(p.valorPerdido)]));
-  const sinPrestaciones='<p class="empty">Aún no hay prestaciones registradas este mes. Agrega la prestación y su valor al completar la encuesta.</p>';
-  $('prestaciones-mes').innerHTML=m.prestaciones.length?grupos(m.prestaciones,'Prestación',p=>`${html(p.nombre)} <span class="etiqueta ${p.categoria||'sin'}">${p.categoria?categorias[p.categoria]:'Sin categoría'}</span>`):sinPrestaciones;
-  $('categorias-mes').innerHTML=m.categorias.length?grupos(m.categorias,'Categoría'):sinPrestaciones;
-  $('profesionales-mes').innerHTML=m.profesionales.length?grupos(m.profesionales,'Profesional')
-    :'<p class="empty">Aún no hay encuestas con profesional este mes. Elígelo en la agenda del día o en la encuesta.</p>';
-  $('evolucion').innerHTML=tabla(['Mes','Citas','Atendidas','NSP','Anul. &lt;24 h','% NSP','% combinada','Cupos perdidos','Valor perdido','Reincidentes'],
+  // Cada tabla suma lo mismo que las tarjetas: las encuestas sin prestación o sin profesional van en su propia fila.
+  const grupos=(rows,primera,nombre=p=>html(p.nombre))=>tabla([primera,'Asistió','Faltas','Valor atendido','Valor no percibido'],
+    rows.map(p=>[p.sin?`<span class="sin-dato">${html(p.nombre)}</span>`:nombre(p),num(p.asistio),num(p.faltas),pesos(p.valorAtendido),valorTexto(p.valorPerdido,p.estimado)]),
+    ['Total',num(m.asistencias),num(m.faltas),pesos(m.valorAtendido),valorTexto(m.valorPerdido,m.valorEstimado)]);
+  const nota=m.valorEstimado?'<p class="nota-valor">≈ incluye valor estimado para las faltas sin valor registrado (ver «Cómo se calcula»).</p>':'';
+  const sinRegistros='<p class="empty">Aún no hay asistencias ni faltas registradas este mes.</p>';
+  $('prestaciones-mes').innerHTML=m.prestaciones.length?grupos(m.prestaciones,'Prestación',p=>`${html(p.nombre)} <span class="etiqueta ${p.categoria||'sin'}">${p.categoria?categorias[p.categoria]:'Sin categoría'}</span>`)+nota:sinRegistros;
+  $('categorias-mes').innerHTML=m.categorias.length?grupos(m.categorias,'Categoría')+nota:sinRegistros;
+  $('profesionales-mes').innerHTML=m.profesionales.length?grupos(m.profesionales,'Profesional')+nota:sinRegistros;
+  $('evolucion').innerHTML=tabla(['Mes','Citas','Atendidas','NSP','Anul. &lt;24 h','% NSP','% combinada','Cupos perdidos','Valor no percibido','Reincidentes'],
     [...filas].reverse().map(r=>[`<button class="plain" data-mes="${html(r.mes)}"${r.mes===m.mes?' aria-current="true"':''}>${html(nombreMes(r.mes))}</button>`,
-      num(r.agendadas),num(r.atendidas),r.nsp,r.tardias,pct1(r.nspPct),pct1(r.combinada),r.perdidos,pesos(r.valorPerdido),r.reincidentes]));
+      num(r.agendadas),num(r.atendidas),r.nsp,r.tardias,pct1(r.nspPct),pct1(r.combinada),r.perdidos,valorTexto(r.valorPerdido,r.valorEstimado),r.reincidentes]));
   $('evolucion').querySelectorAll('[data-mes]').forEach(b=>b.onclick=()=>{$('mes-consolidado').value=b.dataset.mes;panel();});
   respuestasMes(m.mes);
 }
@@ -709,19 +720,22 @@ function pareto(rows){
 $('limpiar').onclick=()=>{resetFiltros();panel();};
 document.querySelectorAll('#indicadores .filters select,#incluir,#mes-consolidado').forEach(el=>el.onchange=panel);
 $('exportar').onclick=()=>{
-  const cfg=cfgEnc(), f=filtros(), a=analizar(datos.encuestas,f,cfg), re=reincidencia(datos.reincidencia,f.mes);
-  const filas=consolidar(datos.encuestas,datos.citas,datos.reincidencia,cfg).filter(r=>!f.mes||r.mes===f.mes);
-  const rows=[['Covadonga',modo==='demo'?'PRUEBA':'Recepción'],['Mes',f.mes||'Todos'],['Evento',eventos[f.tipo]||'NSP y anulaciones tardías o posteriores'],['Edad',f.edad?cfg.nombreEdad(f.edad):'Todas'],['Especialidad',f.especialidad||'Todas'],
-    ['Encuestas',a.total],['No contesta',a.sinContacto],['Rechaza',a.rechazo],['Cupos recuperados',a.recuperados],['Verificados',a.verificados],['Base Pareto',a.base],
+  const cfg=cfgEnc(), f=filtros(), tarifa=tarifario(catalogo,datos.encuestas), a=analizar(datos.encuestas,f,cfg,tarifa), re=reincidencia(datos.reincidencia,f.mes);
+  const filas=consolidar(datos.encuestas,datos.citas,datos.reincidencia,cfg,tarifa).filter(r=>!f.mes||r.mes===f.mes);
+  const rows=[['Covadonga',modo==='demo'?'PRUEBA':'Recepción'],['Mes',f.mes||'Todos'],['Evento',eventos[f.tipo]||'Todas las faltas: NSP y anulaciones tardías o posteriores'],['Edad',f.edad?cfg.nombreEdad(f.edad):'Todas'],['Especialidad',f.especialidad||'Todas'],
+    ['Encuestas registradas',a.encuestas],['Asistió',a.asistio],['Faltas o eventos del filtro',a.total],
+    ['Valor no percibido',Math.round(a.valorPerdido)],['Valor registrado',Math.round(a.valorRegistrado)],['Valor estimado',Math.round(a.valorEstimado)],['Faltas sin valor',a.sinValor],['No contesta',a.sinContacto],['Rechaza',a.rechazo],['Cupos recuperados',a.recuperados],['Verificados',a.verificados],['Base Pareto',a.base],
     ['Pacientes con faltas',re.pacientes],['Pacientes reincidentes',re.reincidentes],
     ['Motivo','Citas','Porcentaje','Acumulado'],...a.pareto.map(r=>[r.nombre,r.cantidad,pct(r.parte),pct(r.acumulado)]),
-    ...['edades','especialidades'].flatMap(k=>[[k,'NSP','Anulaciones'],...a[k].map(r=>[r.nombre,r.nsp,r.anuladas])]),
-    ['Consolidado (solo filtro de mes)','Citas','Atendidas (estimadas)','Asistencias registradas','NSP','Anuladas <24 h o posteriores','Tasa NSP','Combinada','Cupos perdidos','Valor perdido','Valor atendido','Reincidentes'],
-    ...filas.map(r=>[r.mes,r.agendadas,r.atendidas??'—',r.asistencias,r.nsp,r.tardias,pct(r.nspPct),pct(r.combinada),r.perdidos,r.valorPerdido,r.valorAtendido,r.reincidentes]),
-    ['Prestación (solo filtro de mes)','Categoría','Mes','Asistió','Faltas','Valor atendido','Valor perdido'],
-    ...filas.flatMap(r=>r.prestaciones.map(p=>[p.nombre,p.categoria?categorias[p.categoria]:'Sin categoría',r.mes,p.asistio,p.faltas,p.valorAtendido,p.valorPerdido])),
-    ['Profesional (solo filtro de mes)','Mes','Asistió','Faltas','Valor atendido','Valor perdido'],
-    ...filas.flatMap(r=>r.profesionales.map(p=>[p.nombre,r.mes,p.asistio,p.faltas,p.valorAtendido,p.valorPerdido])),
+    ...['edades','especialidades'].flatMap(k=>[[k,'NSP','Anulaciones','Valor no percibido'],...a[k].map(r=>[r.nombre,r.nsp,r.anuladas,Math.round(r.valor)])]),
+    ['Consolidado (solo filtro de mes)','Citas','Atendidas (estimadas)','Asistencias registradas','Sin encuesta','NSP','Anuladas <24 h o posteriores','Tasa NSP','Combinada','Cupos perdidos',
+      'Valor no percibido','Valor registrado','Valor estimado','Faltas sin valor','Valor atendido','Reincidentes'],
+    ...filas.map(r=>[r.mes,r.agendadas,r.atendidas??'—',r.asistencias,r.sinEncuesta??'—',r.nsp,r.tardias,pct(r.nspPct),pct(r.combinada),r.perdidos,
+      Math.round(r.valorPerdido),Math.round(r.valorRegistrado),Math.round(r.valorEstimado),r.sinValor,r.valorAtendido,r.reincidentes]),
+    ['Prestación (solo filtro de mes)','Categoría','Mes','Asistió','Faltas','Valor atendido','Valor no percibido'],
+    ...filas.flatMap(r=>r.prestaciones.map(p=>[p.nombre,p.categoria?categorias[p.categoria]:p.sin?'':'Sin categoría',r.mes,p.asistio,p.faltas,p.valorAtendido,Math.round(p.valorPerdido)])),
+    ['Profesional (solo filtro de mes)','Mes','Asistió','Faltas','Valor atendido','Valor no percibido'],
+    ...filas.flatMap(r=>r.profesionales.map(p=>[p.nombre,r.mes,p.asistio,p.faltas,p.valorAtendido,Math.round(p.valorPerdido)])),
     ['Pregunta adicional (solo filtro de mes)','Mes','Respuesta','Encuestas','Faltas'],
     ...filas.flatMap(r=>resumenRespuestas(respuestasPanel(),r.mes,cfg).flatMap(q=>q.opciones?q.opciones.map(o=>[q.nombre,r.mes,o.nombre,o.n,o.faltas])
       :[[q.nombre,r.mes,q.tipo==='numero'?'Promedio '+dec(q.promedio):'Texto',q.n,q.faltas]]))];

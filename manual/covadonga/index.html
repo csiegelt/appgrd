@@ -166,12 +166,12 @@
     </div>
     <div class="card">
       <h2>Prestaciones del mes</h2>
-      <p>Asistencias y faltas por prestación, con su categoría y el valor registrado en las encuestas. Ordenadas por valor perdido.</p>
+      <p>Asistencias y faltas por prestación, con su categoría, lo atendido y lo que se dejó de percibir. Ordenadas por valor no percibido; las encuestas sin prestación van al final.</p>
       <div id="prestaciones-mes"></div>
     </div>
     <div class="split">
       <div class="card"><h2>Por categoría</h2><p>Consultas, procedimientos y exámenes según la prestación de cada encuesta.</p><div id="categorias-mes"></div></div>
-      <div class="card"><h2>Por profesional</h2><p>Solo encuestas con profesional registrado.</p><div id="profesionales-mes"></div></div>
+      <div class="card"><h2>Por profesional</h2><p>Las encuestas sin profesional van en «Sin profesional».</p><div id="profesionales-mes"></div></div>
     </div>
     <div class="card">
       <h2>Preguntas adicionales</h2>
@@ -183,10 +183,10 @@
       <div id="evolucion"></div>
       <div class="calculations">
         <h3>Cómo se calcula</h3>
-        <p><b>Citas</b> = pacientes cargados en la agenda del mes. <b>Atendidas</b> (estimadas) = citas sin encuesta de NSP ni anulación.</p>
+        <p><b>Citas</b> = pacientes cargados en la agenda del mes. <b>Atendidas</b> (estimadas) = citas con «Asistió» más las citas sin encuesta, que se suponen atendidas. Registra «Asistió» para que el estimado sea exacto.</p>
         <p><b>Tasa NSP</b> = 100 × NSP / (atendidas + NSP). <b>Tasa combinada</b> = 100 × (NSP + anuladas con menos de 24 h o después del inicio) / (atendidas + NSP + esas anuladas).</p>
         <p><b>Cupos perdidos</b> = faltas − cupos que otra persona ocupó. <b>Contactabilidad</b> = faltas en que se habló con el paciente. <b>Reincidentes</b> = pacientes con falta en el mes que suman dos o más faltas hasta ese mes (por RUT o, si falta, por nombre).</p>
-        <p><b>Valor perdido</b> = suma del valor de las faltas cuyo cupo no se recuperó (NSP y anulaciones con menos de 24 h o después del inicio). <b>Atenciones registradas</b> = encuestas marcadas «Asistió», con su valor. Las faltas sin valor registrado no suman.</p>
+        <p><b>Valor no percibido</b> = lo que se dejó de cobrar por las faltas cuyo cupo no se recuperó (NSP y anulaciones con menos de 24 h o después del inicio). Se usa el valor registrado en la encuesta. Si no lo tiene, se estima (≈): con prestación, su valor en Configuración o el promedio cobrado por ella en «Asistió»; sin prestación, el valor de la consulta de su especialidad en Configuración, el promedio cobrado en consultas de esa especialidad o el de las consultas para todas las especialidades. Las faltas sin ninguna referencia se informan aparte. <b>Atenciones registradas</b> = encuestas marcadas «Asistió», con su valor.</p>
         <p>La meta interna preliminar es 12 % para la tasa combinada. Si la agenda del mes no está completa, las tasas se muestran con guion.</p>
       </div>
     </div>

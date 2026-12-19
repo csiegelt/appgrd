@@ -86,6 +86,9 @@ footer{font-size:13px;text-align:center;margin:35px 0 20px}
 table{width:100%;border-collapse:collapse;text-align:right;font-size:14px;font-variant-numeric:tabular-nums}
 td,th{padding:10px 9px;border-bottom:1px solid #e7eeee;white-space:nowrap}
 th{background:#f2f7f7;color:#49616b;font-size:13px}
+tfoot td{border-top:2px solid #c9dadb;border-bottom:0;font-weight:700}
+.sin-dato{color:#49616b;font-style:italic}
+.nota-valor{margin-top:8px;color:#49616b;font-size:13px}
 td:first-child,th:first-child{text-align:left;white-space:normal}
 .empty,.calculations{padding:19px;background:#f4f8fa;margin-top:15px;border-radius:10px}
 .calculations p{margin-top:8px}
@@ -235,6 +238,9 @@ td:has(>.barra){width:38%;text-align:left}
 .tooltip strong{font-size:15px}
 #evolucion [aria-current]{font-weight:800;text-decoration:underline}
 @media(max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Indicadores: seis tarjetas en dos filas de tres (dos columnas en pantallas angostas, por la regla general). */
+@media(min-width:801px){#resumen .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#por-edad td:first-child,#por-especialidad td:first-child{white-space:nowrap}
 /* Encuesta registrada en la tarjeta: corregir o eliminar */
 .acciones-encuesta{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 10px}
 .acciones-encuesta button{min-height:44px;padding:7px 14px}

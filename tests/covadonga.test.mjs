@@ -8,7 +8,7 @@ import { run, statement, inspection, scram, acceso, queryUrl, codigoCli } from '
 import { covadongaAPI } from '../lib/covadonga.mjs';
 import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos,
   itemCatalogo, editarCatalogo, catalogoInicial, prestacionesBase, configEncuesta, revisarPregunta, idsOrden, resumenRespuestas, opcionesSiNo,
-  preguntasBase } from '../js/covadonga-datos.js';
+  preguntasBase, tarifario, valorizar } from '../js/covadonga-datos.js';
 import { filas, rutValido, validarFila, formatearRut, formatearFono } from '../js/covadonga-filas.js';
 import { safePath } from '../scripts/ai/review-core.mjs';
 
@@ -147,6 +147,49 @@ test('conexión cerrada por el pooler: se abre otra y se reintenta una sola vez;
   await queryUrl('postgres://reutiliza','select 1',crear);await queryUrl('postgres://reutiliza','select 1',crear);
   assert.deepEqual([creados,cuenta.n],[1,2]);
 });
+test('valor no percibido: registrado en la encuesta o estimado con Configuración y lo cobrado en «Asistió»',()=>{
+  const catalogo={especialidades:[{id:1,nombre:'Cardiología'},{id:2,nombre:'Medicina general'},{id:3,nombre:'Sin dato'}],prestaciones:[
+    {nombre:'Consulta cardiología',categoria:'consulta',especialidad_id:1,valor:30000,activo:true},
+    {nombre:'Consulta medicina general',categoria:'consulta',especialidad_id:2,valor:null,activo:true},
+    {nombre:'Control médico',categoria:'consulta',especialidad_id:null,valor:20000,activo:true},
+    {nombre:'Holter',categoria:'examen',especialidad_id:1,valor:null,activo:true},
+    {nombre:'Ecografía',categoria:'examen',especialidad_id:null,valor:45000,activo:true}]};
+  const asistio=[{mes:'2027-06',tipo:'asistio',especialidad:'Cardiología',prestacion:'Holter',categoria:'examen',n:1,valor:70000,con_valor:1},
+    {mes:'2027-06',tipo:'asistio',especialidad:'Traumatología',prestacion:'Consulta traumatología',categoria:'consulta',n:3,valor:50000,con_valor:2}];
+  const tarifa=tarifario(catalogo,asistio), falta=(especialidad,prestacion=null)=>tarifa({tipo:'nsp',especialidad,prestacion});
+  // Con prestación: valor en Configuración, si no, lo cobrado en «Asistió»; sin referencia se pide configurarla.
+  assert.deepEqual([falta('Cardiología','ecografía'),falta('Cardiología','Holter'),falta('Cardiología','Resonancia')],
+    [{valor:45000,configurar:[]},{valor:70000,configurar:[]},{valor:null,configurar:['Resonancia']}]);
+  // Sin prestación: consulta de la especialidad, lo cobrado en sus consultas o las consultas para todas las especialidades.
+  assert.deepEqual(['Cardiología','Traumatología','Medicina general','Sin dato'].map(e=>falta(e).valor),[30000,25000,20000,20000]);
+  const sinGeneral=tarifario({...catalogo,prestaciones:catalogo.prestaciones.map(p=>p.nombre==='Control médico'?{...p,valor:null}:p)},[]);
+  assert.deepEqual(['Medicina general','Sin dato'].map(e=>sinGeneral({tipo:'nsp',especialidad:e,prestacion:null})),
+    [{valor:null,configurar:['Consulta medicina general']},{valor:null,configurar:['Control médico']}]);
+  // Las faltas recuperadas, las anulaciones anticipadas y «Asistió» no se valorizan.
+  const filas=[...asistio,
+    {mes:'2027-06',tipo:'nsp',especialidad:'Cardiología',prestacion:'Consulta cardiología',categoria:'consulta',recuperacion:'no',n:3,valor:28000,con_valor:1},
+    {mes:'2027-06',tipo:'tardia',especialidad:'Medicina general',prestacion:null,categoria:null,recuperacion:'pendiente',n:2,valor:null,con_valor:0},
+    {mes:'2027-06',tipo:'nsp',especialidad:'Cardiología',prestacion:'Holter',categoria:'examen',recuperacion:'si',n:4,valor:null,con_valor:0},
+    {mes:'2027-06',tipo:'anticipada',especialidad:'Cardiología',prestacion:'Holter',categoria:'examen',recuperacion:'pendiente',n:5,valor:null,con_valor:0}];
+  assert.deepEqual(valorizar(filas,tarifa),{registrado:28000,estimado:2*30000+2*20000,sinValor:0,total:128000,configurar:[]});
+  assert.deepEqual(valorizar(filas),{registrado:28000,estimado:0,sinValor:4,total:28000,configurar:[]});
+  const [junio]=consolidar(filas,[{mes:'2027-06',n:20}],[],undefined,tarifa);
+  assert.deepEqual([junio.valorPerdido,junio.valorRegistrado,junio.valorEstimado,junio.sinValor,junio.asistencias,junio.sinEncuesta],[128000,28000,100000,0,4,2]);
+  assert.deepEqual(junio.prestaciones.map(p=>[p.nombre,p.valorPerdido,p.estimado]),
+    [['Consulta cardiología',88000,true],['Holter',0,false],['Consulta traumatología',0,false],['Sin prestación',40000,true]]);
+  for(const k of ['prestaciones','categorias','profesionales'])
+    assert.deepEqual(['asistio','faltas','valorPerdido'].map(c=>junio[k].reduce((n,p)=>n+p[c],0)),[junio.asistencias,junio.faltas,junio.valorPerdido],k);
+  assert.match(hallazgos(junio).join(' '),/se dejó de percibir \$128\.000 \(\$28\.000 registrado y \$100\.000 estimado\); la mayor parte en «Consulta cardiología» \(\$88\.000\)\./);
+  // En Indicadores, el mismo valor con los filtros.
+  const a=analizar(filas,{especialidad:'Cardiología'},undefined,tarifa);
+  assert.deepEqual([a.total,a.encuestas,a.asistio,a.valorPerdido,a.valorEstimado],[7,13,1,88000,60000]);
+  assert.deepEqual(a.especialidades,[{nombre:'Cardiología',nsp:7,anuladas:0,valor:88000,estimado:true}]);
+  // Sin referencia: se indica qué valor agregar en Configuración.
+  const [sinValor]=consolidar(filas.filter(r=>r.especialidad==='Medicina general').concat({mes:'2027-06',tipo:'nsp',especialidad:'Sin dato',prestacion:null,
+    recuperacion:'no',n:1,valor:null,con_valor:0}),[],[],undefined,sinGeneral);
+  assert.deepEqual([sinValor.valorPerdido,sinValor.sinValor],[0,3]);
+  assert.match(hallazgos(sinValor).join(' '),/3 faltas no tienen valor de referencia: no se puede estimar lo que se dejó de percibir\. Agrega el valor de «Consulta medicina general» y «Control médico» en Configuración › Prestaciones para estimarlas\./);
+});
 test('tasas globales ponderadas y ausencia de denominador',()=>{
   const t=tasas([{atendidas:8,nsp:2,anuladas:2},{atendidas:82,nsp:8,anuladas:8}]);
   assert.equal(t.nspPct,10);assert.equal(t.combinada,2000/110);assert.equal(tasas([]).combinada,null);
@@ -156,7 +199,9 @@ test('Pareto ponderado, sin doble conteo de no respuesta, filtros, eventos por g
     tipo:['nsp','tardia','posterior','nsp','anticipada'][i],recuperacion:i===0?'si':'pendiente'}));
   const a=analizar(rows);
   assert.equal(a.total,10);assert.equal(a.base,3);assert.equal(a.pareto[0].cantidad,2);assert.equal(a.pareto.at(-1).acumulado,100);
-  assert.deepEqual(a.edades,[{nombre:fixture.edad,nsp:5,anuladas:5}]);
+  assert.deepEqual(a.edades,[{nombre:fixture.edad,nsp:5,anuladas:5,valor:0,estimado:false}]);
+  // Todas las encuestas con los filtros (incluida la anulación anticipada), además de las faltas.
+  assert.deepEqual([a.encuestas,a.asistio,a.sinValor],[15,0,9]);
   assert.equal(a.especialidades[0].anuladas,5);assert.equal(a.verificados,1);assert.equal(a.recuperados,1);
   assert.equal(analizar(rows,{incluirSinRespuesta:true}).base,10);
   assert.equal(analizar(rows,{tipo:'anticipada'}).total,5);
@@ -173,7 +218,12 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
   const [enero,febrero]=consolidar(rows,[{mes:'2027-02',n:40},{mes:'2027-03',n:0}],eventos);
   assert.deepEqual({...febrero,motivo:febrero.motivo.id},{mes:'2027-02',agendadas:40,completa:true,atendidas:32,nsp:3,tardias:1,anticipadas:4,faltas:4,
     recuperados:3,verificados:3,perdidos:1,recuperadosPct:75,contacto:75,nspPct:300/35,combinada:400/36,motivo:'agenda',
-    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75,asistencias:0,valorPerdido:0,valorAtendido:0,sinValor:4,prestaciones:[],categorias:[],profesionales:[]});
+    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75,asistencias:0,sinEncuesta:32,valorPerdido:0,valorRegistrado:0,valorEstimado:0,
+    sinValor:1,configurar:[],valorAtendido:0,
+    // Sin prestación ni profesional: su propia fila, para que los totales de las tablas cuadren con las tarjetas.
+    prestaciones:[{nombre:'Sin prestación',sin:true,asistio:0,faltas:4,valorAtendido:0,valorPerdido:0,estimado:false,categoria:null}],
+    categorias:[{nombre:'Sin prestación',sin:true,asistio:0,faltas:4,valorAtendido:0,valorPerdido:0,estimado:false}],
+    profesionales:[{nombre:'Sin profesional',sin:true,asistio:0,faltas:4,valorAtendido:0,valorPerdido:0,estimado:false}]});
   // Asistencias y valor por prestación: perdido = faltas cuyo cupo no se recuperó.
   const ana='Dra. Ana Ejemplo', pablo='Dr. Pablo Prueba';
   const conValor=[{mes:'2027-04',tipo:'asistio',motivo:null,recuperacion:null,prestacion:'Consulta',categoria:'consulta',profesional:ana,n:5,valor:100000,con_valor:5},
@@ -183,15 +233,19 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
     {mes:'2027-04',tipo:'anticipada',motivo:'agenda',recuperacion:'pendiente',prestacion:'Ecografía',categoria:'examen',profesional:pablo,n:3,valor:150000,con_valor:3}];
   const [abril]=consolidar(conValor,[{mes:'2027-04',n:12}],[]);
   assert.deepEqual([abril.asistencias,abril.faltas,abril.atendidas,abril.valorPerdido,abril.valorAtendido,abril.sinValor,abril.completa],[5,4,5,40000,100000,1,true]);
-  assert.deepEqual(abril.prestaciones,[{nombre:'Consulta',categoria:'consulta',asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},
-    {nombre:'Ecografía',categoria:'examen',asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
-  // Por categoría (en su orden) y por profesional; la anulación anticipada y la falta sin prestación no entran.
-  assert.deepEqual(abril.categorias,[{nombre:'Consulta',asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},{nombre:'Examen',asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
-  assert.deepEqual(abril.profesionales,[{nombre:ana,asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},{nombre:pablo,asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
+  const g=(nombre,asistio,faltas,valorAtendido,valorPerdido,extra={})=>({nombre,sin:false,asistio,faltas,valorAtendido,valorPerdido,estimado:false,...extra});
+  assert.deepEqual(abril.prestaciones,[g('Consulta',5,2,100000,40000,{categoria:'consulta'}),g('Ecografía',0,1,0,0,{categoria:'examen'}),
+    g('Sin prestación',0,1,0,0,{sin:true,categoria:null})]);
+  // Por categoría (en su orden) y por profesional; la anulación anticipada no entra y la falta sin prestación va al final.
+  assert.deepEqual(abril.categorias,[g('Consulta',5,2,100000,40000),g('Examen',0,1,0,0),g('Sin prestación',0,1,0,0,{sin:true})]);
+  assert.deepEqual(abril.profesionales,[g(ana,5,2,100000,40000),g(pablo,0,1,0,0),g('Sin profesional',0,1,0,0,{sin:true})]);
+  // Las filas de cada tabla suman lo mismo que las tarjetas del mes.
+  for(const k of ['prestaciones','categorias','profesionales'])
+    assert.deepEqual(['asistio','faltas','valorPerdido'].map(c=>abril[k].reduce((n,p)=>n+p[c],0)),[abril.asistencias,abril.faltas,abril.valorPerdido],k);
   const [mayo]=consolidar([...conValor.map(r=>({...r,mes:'2027-05'})),{mes:'2027-05',tipo:'nsp',motivo:'agenda',recuperacion:'no',prestacion:'Holter',categoria:'examen',n:1,valor:60000,con_valor:1}],[],[]);
-  assert.match(hallazgos(mayo).join(' '),/Por categoría, «Examen» concentra el 60,0 % del valor perdido./);
+  assert.match(hallazgos(mayo).join(' '),/Por categoría, «Examen» concentra el 60,0 % del valor no percibido./);
   assert.equal(analizar(conValor).total,4);
-  assert.match(hallazgos(abril).join(' '),/Las faltas sin recuperar suman \$40\.000; la mayor parte en «Consulta» \(\$40\.000\)\. 1 falta no tiene valor registrado\./);
+  assert.match(hallazgos(abril).join(' '),/Por las faltas sin recuperar se dejó de percibir \$40\.000; la mayor parte en «Consulta» \(\$40\.000\)\. 1 falta no tiene valor de referencia\./);
   // Sin agenda cargada no hay denominador: las tasas quedan vacías y se pide cargarla.
   assert.equal(enero.completa,false);assert.equal(enero.combinada,null);assert.equal(enero.atendidas,null);
   assert.match(hallazgos(enero).join(' '),/No hay agenda cargada/);

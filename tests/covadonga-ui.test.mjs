@@ -230,6 +230,11 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('nav [data-go=indicadores]');
   assert.match(await page.$eval('#pareto',e=>e.textContent),/Cambio de agenda/);
   assert.match(await page.$eval('#resumen',e=>e.textContent),/Pacientes reincidentes1100,0 % de 1 pacientes con faltas/);
+  // Las faltas y, debajo, todas las encuestas registradas (también las de «Asistió»), y el valor no percibido.
+  const resumen=await page.$eval('#resumen',e=>e.innerText);
+  assert.match(resumen,/Faltas registradas\s*\d+\s*De \d+ encuestas · \d+ «Asistió»/);
+  assert.match(resumen,/Valor no percibido\s*≈?\s?\$[\d.]+/);
+  assert.deepEqual(await page.$$eval('#por-especialidad th',t=>t.map(x=>x.textContent)),['Grupo','NSP','Anulaciones','Total','Valor no percibido','Distribución']);
   await shot('indicadores');
   // Al recargar, la pestaña no conserva pacientes: vuelve a consultar el día de hoy.
   await page.reload();
@@ -244,13 +249,16 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal(await page.$eval('#titulo',e=>e.textContent),'Consolidado mensual');
   assert.equal(await page.$eval('#mes-consolidado',e=>e.value),proximo.slice(0,7));
   const kpis=await page.$eval('#kpis',e=>e.innerText);
-  for(const texto of [/Tasa combinada\s*50,0 %/,/Sobre la meta de 12\s%/,/Citas agendadas\s*4/,/2 atendidas/,/Cupos perdidos\s*1/,/Reincidencia\s*100,0 %/,/Valor perdido\s*\$25\.000/,/Atenciones registradas\s*1/,/\$18\.000/,/Motivo principal\s*(Cambio de agenda|Paciente reincidente)/])
+  for(const texto of [/Tasa combinada\s*50,0 %/,/Sobre la meta de 12\s%/,/Citas agendadas\s*4/,/2 atendidas: 1 con «Asistió» y 1 sin encuesta/,/Cupos perdidos\s*1/,/Reincidencia\s*100,0 %/,/Valor no percibido\s*\$25\.000\s*Valor registrado en las encuestas/,/Atenciones registradas\s*1/,/\$18\.000/,/Motivo principal\s*(Cambio de agenda|Paciente reincidente)/])
     assert.match(kpis,texto);
   assert.ok((await page.$$('#hallazgos li')).length>=3);
   // La categoría viene de Configuración; una prestación escrita a mano queda sin categoría.
   assert.match(await page.$eval('#prestaciones-mes',e=>e.textContent),/Consulta cardiología Consulta02\$0\$25\.000Control general Sin categoría10\$18\.000\$0/);
   assert.match(await page.$eval('#categorias-mes',e=>e.textContent),/Consulta02\$0\$25\.000Sin categoría10\$18\.000\$0/);
-  assert.match(await page.$eval('#profesionales-mes',e=>e.textContent),/Aún no hay encuestas con profesional/);
+  // Cada tabla termina en un total igual a las tarjetas; sin profesional, las encuestas quedan en su propia fila.
+  for(const id of ['#prestaciones-mes','#categorias-mes','#profesionales-mes'])
+    assert.equal(await page.$eval(id+' tfoot',e=>e.textContent),'Total12$18.000$25.000',id);
+  assert.match(await page.$eval('#profesionales-mes tbody',e=>e.textContent),/^Sin profesional12\$18\.000\$25\.000$/);
   assert.equal((await page.$$('#tendencia .columna.actual')).length,1);
   await page.$eval('#tendencia .mes',e=>e.focus());
   assert.match(await page.$eval('#tendencia .tooltip:not([hidden])',e=>e.textContent),/50,0 %.*2 faltas de 4 citas/);

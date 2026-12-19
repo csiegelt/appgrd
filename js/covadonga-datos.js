@@ -332,10 +332,71 @@ export function tasas(meses) {
   return { atendidas, nsp, anuladas, base, total, nspPct: porcentaje(nsp, base), combinada: porcentaje(nsp + anuladas, total) };
 }
 
-export function analizar(rows, f = {}, cfg = configEncuesta()) {
-  const lista = rows.filter(r => (!f.mes || r.mes === f.mes) &&
-    (f.tipo ? r.tipo === f.tipo && r.tipo !== 'asistio' : esFalta(r.tipo)) &&
-    (!f.edad || r.edad === f.edad) && (!f.especialidad || r.especialidad === f.especialidad));
+// Valor de referencia de una falta sin valor registrado, por cita. Con prestación: su valor en Configuración o,
+// si no tiene, el promedio cobrado por ella en «Asistió». Sin prestación: la consulta de su especialidad en
+// Configuración o el promedio cobrado en consultas de esa especialidad; si no hay, el promedio de las consultas
+// configuradas para todas las especialidades. Devuelve {valor, configurar}: valor null si no hay referencia y, en
+// configurar, las prestaciones cuyo valor conviene agregar en Configuración para estimarlo.
+export const sinTarifa = () => ({ valor: null, configurar: [] });
+export function tarifario(catalogo = {}, encuestas = []) {
+  const clave = s => String(s ?? '').trim().toLowerCase();
+  const valido = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const promedio = l => l.length ? l.reduce((a, b) => a + b, 0) / l.length : null;
+  const prestaciones = catalogo.prestaciones || [], nombres = new Map((catalogo.especialidades || []).map(e => [e.id, clave(e.nombre)]));
+  const precio = new Map(prestaciones.filter(p => valido(p.valor)).map(p => [clave(p.nombre), p.valor]));
+  // Consultas activas de una especialidad (o, con null, las de todas las especialidades).
+  const consultas = esp => prestaciones.filter(p => p.categoria === 'consulta' && p.activo !== false &&
+    (esp === null ? p.especialidad_id == null : p.especialidad_id != null && nombres.get(p.especialidad_id) === esp));
+  const deConsultas = l => promedio(l.filter(p => valido(p.valor)).map(p => p.valor));
+  // Lo cobrado en «Asistió»: por prestación y, en consultas, por especialidad.
+  const cobrado = new Map();
+  const sumar = (k, r) => { const g = cobrado.get(k) || { s: 0, n: 0 }; g.s += r.valor; g.n += r.con_valor; cobrado.set(k, g); };
+  for (const r of encuestas) if (r.tipo === 'asistio' && r.con_valor > 0 && valido(r.valor)) {
+    if (r.prestacion) sumar('p:' + clave(r.prestacion), r);
+    if (r.categoria === 'consulta') sumar('e:' + clave(r.especialidad), r);
+  }
+  const media = k => { const g = cobrado.get(k); return g ? g.s / g.n : null; };
+  const memo = new Map();
+  return r => {
+    const k = clave(r.prestacion) + '|' + clave(r.especialidad);
+    if (!memo.has(k)) {
+      let valor, configurar;
+      if (r.prestacion) {
+        valor = precio.get(clave(r.prestacion)) ?? media('p:' + clave(r.prestacion));
+        configurar = [r.prestacion];
+      } else {
+        const propias = consultas(clave(r.especialidad)), generales = consultas(null);
+        valor = deConsultas(propias) ?? media('e:' + clave(r.especialidad)) ?? deConsultas(generales);
+        configurar = (propias.length ? propias : generales).map(p => p.nombre);
+      }
+      memo.set(k, { valor, configurar: valor === null ? configurar : [] });
+    }
+    return memo.get(k);
+  };
+}
+// Valor no percibido de filas agregadas: faltas (NSP y anulaciones tardías o posteriores) cuyo cupo no ocupó otra
+// persona. registrado = valor de la encuesta; estimado = valor de referencia de las citas sin valor; sinValor = citas
+// sin valor ni referencia. configurar: prestaciones a las que falta el valor para estimarlas.
+export function valorizar(filas, tarifa = sinTarifa) {
+  const v = { registrado: 0, estimado: 0, sinValor: 0, total: 0, configurar: [] };
+  for (const r of filas) {
+    if (!esFalta(r.tipo) || r.recuperacion === 'si') continue;
+    v.registrado += r.valor || 0;
+    const faltan = r.n - (r.con_valor || 0);
+    if (faltan <= 0) continue;
+    const ref = tarifa(r);
+    if (ref.valor === null) { v.sinValor += faltan; v.configurar.push(...ref.configurar); }
+    else v.estimado += ref.valor * faltan;
+  }
+  v.total = v.registrado + v.estimado;
+  v.configurar = [...new Set(v.configurar)];
+  return v;
+}
+
+export function analizar(rows, f = {}, cfg = configEncuesta(), tarifa = sinTarifa) {
+  // Todas las encuestas del mes, la edad y la especialidad elegidos (cualquier estado final).
+  const todas = rows.filter(r => (!f.mes || r.mes === f.mes) && (!f.edad || r.edad === f.edad) && (!f.especialidad || r.especialidad === f.especialidad));
+  const lista = todas.filter(r => f.tipo ? r.tipo === f.tipo && r.tipo !== 'asistio' : esFalta(r.tipo));
   const total = a => a.reduce((n, r) => n + r.n, 0);
   const contar = (k, v) => total(lista.filter(r => r[k] === v));
   // Edad: en el orden de sus opciones y con su nombre vigente.
@@ -343,8 +404,10 @@ export function analizar(rows, f = {}, cfg = configEncuesta()) {
   function distribucion(k) {
     const grupos = new Map();
     for (const r of lista) {
-      const g = grupos.get(r[k]) || { codigo: r[k], nsp: 0, anuladas: 0 };
+      const g = grupos.get(r[k]) || { codigo: r[k], nsp: 0, anuladas: 0, valor: 0, estimado: false };
       g[r.tipo === 'nsp' ? 'nsp' : 'anuladas'] += r.n;
+      const v = valorizar([r], tarifa);
+      g.valor += v.total; g.estimado ||= v.estimado > 0;
       grupos.set(r[k], g);
     }
     return [...grupos.values()].sort((a,b) => k === 'edad' ? ordenEdad(a.codigo) - ordenEdad(b.codigo)
@@ -360,7 +423,10 @@ export function analizar(rows, f = {}, cfg = configEncuesta()) {
   const pareto = opciones.map(o => ({ id: o.codigo, nombre: o.nombre, accion: o.accion ?? null, cantidad: total(base.filter(r => r.motivo === o.codigo)) }))
     .filter(v => v.cantidad).sort((a,b) => b.cantidad - a.cantidad)
     .map(v => ({ ...v, parte: porcentaje(v.cantidad,n), acumulado: porcentaje(acumulado += v.cantidad,n) }));
-  return { total: total(lista), nsp: contar('tipo','nsp'), anuladas: total(lista) - contar('tipo','nsp'),
+  const v = valorizar(lista, tarifa);
+  return { total: total(lista), encuestas: total(todas), asistio: total(todas.filter(r => r.tipo === 'asistio')),
+    valorPerdido: v.total, valorRegistrado: v.registrado, valorEstimado: v.estimado, sinValor: v.sinValor, configurar: v.configurar,
+    nsp: contar('tipo','nsp'), anuladas: total(lista) - contar('tipo','nsp'),
     sinContacto: contar('motivo','no_contesta'), rechazo: contar('motivo','rechaza'),
     recuperados: contar('recuperacion','si'), verificados: total(lista) - contar('recuperacion','pendiente'),
     edades: distribucion('edad'), especialidades: distribucion('especialidad'), base: n, pareto };
@@ -386,52 +452,52 @@ export function reincidencia(lista = [], mes = '') {
 }
 
 // Consolidado mensual automático, sin totales manuales. Citas = filas cargadas en la agenda del
-// mes. Atendidas (estimadas) = citas sin encuesta, porque el estado final solo existe en la encuesta.
+// mes. Atendidas (estimadas) = citas con «Asistió» y citas sin encuesta, porque el estado final solo
+// existe en la encuesta.
 export const meta = 12;
 const sinContactoReal = ['no_contesta', 'contacto'];
-export function consolidar(encuestas = [], citas = [], eventosPaciente = [], cfg = configEncuesta()) {
+export function consolidar(encuestas = [], citas = [], eventosPaciente = [], cfg = configEncuesta(), tarifa = sinTarifa) {
   const meses = [...new Set([...encuestas.map(r => r.mes), ...citas.filter(c => c.n > 0).map(c => c.mes)])].sort();
   return meses.map(mes => {
     const del = encuestas.filter(r => r.mes === mes);
     const suma = f => del.filter(f).reduce((n, r) => n + r.n, 0);
     const pesos = f => del.filter(f).reduce((n, r) => n + (r.valor || 0), 0);
-    const conValor = f => del.filter(f).reduce((n, r) => n + (r.con_valor || 0), 0);
     const nsp = suma(r => r.tipo === 'nsp'), tardias = suma(r => r.tipo === 'tardia' || r.tipo === 'posterior');
     const anticipadas = suma(r => r.tipo === 'anticipada'), faltas = nsp + tardias, asistencias = suma(r => r.tipo === 'asistio');
     const agendadas = citas.find(c => c.mes === mes)?.n || 0;
     const completa = agendadas > 0 && agendadas >= faltas + anticipadas + asistencias;
-    const atendidas = completa ? agendadas - faltas - anticipadas : null;
+    const atendidas = completa ? agendadas - faltas - anticipadas : null, sinEncuesta = completa ? atendidas - asistencias : null;
     const t = completa ? tasas([{ atendidas, nsp, anuladas: tardias }]) : { nspPct: null, combinada: null };
     const recuperados = suma(r => esFalta(r.tipo) && r.recuperacion === 'si');
     const verificados = suma(r => esFalta(r.tipo) && r.recuperacion !== 'pendiente');
     const contactadas = suma(r => esFalta(r.tipo) && !sinContactoReal.includes(r.motivo));
-    // Valor perdido: faltas cuyo cupo no se recuperó. Las faltas sin valor registrado se informan aparte.
-    const valorPerdido = pesos(r => esFalta(r.tipo) && r.recuperacion !== 'si'), valorAtendido = pesos(r => r.tipo === 'asistio');
-    const sinValor = faltas - conValor(r => esFalta(r.tipo));
-    // Asistencias, faltas y valor por prestación, por categoría y por profesional.
-    const agrupar = clave => {
+    // Valor no percibido: faltas cuyo cupo no se recuperó, con su valor registrado o, si no lo tienen, estimado.
+    const valor = valorizar(del, tarifa), valorAtendido = pesos(r => r.tipo === 'asistio');
+    // Asistencias, faltas y valor por prestación, por categoría y por profesional. Las encuestas sin
+    // prestación o sin profesional forman su propio grupo, al final, para que los totales cuadren.
+    const agrupar = (clave, vacio) => {
       const grupos = new Map();
       for (const r of del.filter(r => esFalta(r.tipo) || r.tipo === 'asistio')) {
-        const k = clave(r);
-        if (k === null) continue;
-        const g = grupos.get(k) || { nombre: k, asistio: 0, faltas: 0, valorAtendido: 0, valorPerdido: 0 };
+        const k = clave(r) ?? vacio;
+        const g = grupos.get(k) || { nombre: k, sin: k === vacio, asistio: 0, faltas: 0, valorAtendido: 0, valorPerdido: 0, estimado: false };
         if (r.tipo === 'asistio') { g.asistio += r.n; g.valorAtendido += r.valor || 0; }
-        else { g.faltas += r.n; if (r.recuperacion !== 'si') g.valorPerdido += r.valor || 0; }
+        else { g.faltas += r.n; const v = valorizar([r], tarifa); g.valorPerdido += v.total; g.estimado ||= v.estimado > 0; }
         grupos.set(k, g);
       }
       return [...grupos.values()];
     };
-    const orden = (a, b) => b.valorPerdido - a.valorPerdido || b.faltas - a.faltas || a.nombre.localeCompare(b.nombre, 'es');
-    const prestaciones = agrupar(r => r.prestacion || null).map(p => ({ ...p,
-      categoria: del.find(r => r.prestacion === p.nombre && r.categoria)?.categoria || null })).sort(orden);
-    const etiquetas = [...Object.values(categorias), 'Sin categoría'];
-    const porCategoria = agrupar(r => r.prestacion ? categorias[r.categoria] || 'Sin categoría' : null)
+    const orden = (a, b) => a.sin - b.sin || b.valorPerdido - a.valorPerdido || b.faltas - a.faltas || a.nombre.localeCompare(b.nombre, 'es');
+    const prestaciones = agrupar(r => r.prestacion || null, 'Sin prestación').map(p => ({ ...p,
+      categoria: p.sin ? null : del.find(r => r.prestacion === p.nombre && r.categoria)?.categoria || null })).sort(orden);
+    const etiquetas = [...Object.values(categorias), 'Sin categoría', 'Sin prestación'];
+    const porCategoria = agrupar(r => r.prestacion ? categorias[r.categoria] || 'Sin categoría' : null, 'Sin prestación')
       .sort((a, b) => etiquetas.indexOf(a.nombre) - etiquetas.indexOf(b.nombre));
-    const profesionales = agrupar(r => r.profesional || null).sort(orden);
+    const profesionales = agrupar(r => r.profesional || null, 'Sin profesional').sort(orden);
     const a = analizar(encuestas, { mes }, cfg);
     const r = reincidencia(eventosPaciente, mes);
-    return { mes, agendadas, completa, atendidas, nsp, tardias, anticipadas, faltas, asistencias, recuperados, verificados,
-      valorPerdido, valorAtendido, sinValor, prestaciones, categorias: porCategoria, profesionales,
+    return { mes, agendadas, completa, atendidas, sinEncuesta, nsp, tardias, anticipadas, faltas, asistencias, recuperados, verificados,
+      valorPerdido: valor.total, valorRegistrado: valor.registrado, valorEstimado: valor.estimado, sinValor: valor.sinValor,
+      configurar: valor.configurar, valorAtendido, prestaciones, categorias: porCategoria, profesionales,
       perdidos: faltas - recuperados, recuperadosPct: porcentaje(recuperados, faltas), contacto: porcentaje(contactadas, faltas),
       nspPct: t.nspPct, combinada: t.combinada, motivo: a.pareto[0] || null,
       pacientes: r.pacientes, reincidentes: r.reincidentes, reincidenciaPct: r.pct, concentracion: r.concentracion };
@@ -439,6 +505,8 @@ export function consolidar(encuestas = [], citas = [], eventosPaciente = [], cfg
 }
 
 const fmt = n => n.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// «a», «a y b», «a, b y c» (hasta tres; el resto como «y N más»).
+const lista = l => l.length > 3 ? l.slice(0, 3).join(', ') + ` y ${l.length - 3} más` : l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l.at(-1) : l.join('');
 export const pesos = n => '$' + Math.round(n).toLocaleString('es-CL');
 const nombreMes = m => { const [y, n] = m.split('-').map(Number); return new Date(y, n - 1, 1).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }); };
 // Hallazgos breves y accionables a partir del mes elegido y el anterior.
@@ -458,13 +526,16 @@ export function hallazgos(m, previo) {
   }
   if (m.motivo) out.push(`El motivo más frecuente es «${m.motivo.nombre}» (${fmt(m.motivo.parte)} % de las faltas con motivo). ${m.motivo.accion || ''}`.trim());
   if (m.reincidentes) out.push(`${m.reincidentes} ${m.reincidentes === 1 ? 'paciente reincide' : 'pacientes reinciden'} y ${m.reincidentes === 1 ? 'concentra' : 'concentran'} el ${fmt(m.concentracion)} % de las faltas del mes.`);
+  const configurar = m.configurar?.length ? ` Agrega el valor de ${lista(m.configurar.map(n => `«${n}»`))} en Configuración › Prestaciones para estimarlas.` : '';
   if (m.valorPerdido) {
-    const top = m.prestaciones.find(p => p.valorPerdido);
-    out.push(`Las faltas sin recuperar suman ${pesos(m.valorPerdido)}${top ? `; la mayor parte en «${top.nombre}» (${pesos(top.valorPerdido)})` : ''}.` +
-      (m.sinValor ? ` ${m.sinValor} ${m.sinValor === 1 ? 'falta no tiene' : 'faltas no tienen'} valor registrado.` : ''));
-    const conPerdida = m.categorias.filter(c => c.valorPerdido).sort((a, b) => b.valorPerdido - a.valorPerdido);
-    if (conPerdida.length > 1) out.push(`Por categoría, «${conPerdida[0].nombre}» concentra el ${fmt(100 * conPerdida[0].valorPerdido / m.valorPerdido)} % del valor perdido.`);
-  } else if (m.faltas && m.sinValor === m.faltas) out.push('Registra la prestación y su valor en las encuestas para estimar el dinero perdido por las faltas.');
+    const top = m.prestaciones.find(p => p.valorPerdido && !p.sin);
+    out.push(`Por las faltas sin recuperar se dejó de percibir ${pesos(m.valorPerdido)}` +
+      (m.valorEstimado ? ` (${pesos(m.valorRegistrado)} registrado y ${pesos(m.valorEstimado)} estimado)` : '') +
+      `${top ? `; la mayor parte en «${top.nombre}» (${pesos(top.valorPerdido)})` : ''}.` +
+      (m.sinValor ? ` ${m.sinValor} ${m.sinValor === 1 ? 'falta no tiene' : 'faltas no tienen'} valor de referencia.${configurar}` : ''));
+    const conPerdida = m.categorias.filter(c => c.valorPerdido && !c.sin).sort((a, b) => b.valorPerdido - a.valorPerdido);
+    if (conPerdida.length > 1) out.push(`Por categoría, «${conPerdida[0].nombre}» concentra el ${fmt(100 * conPerdida[0].valorPerdido / m.valorPerdido)} % del valor no percibido.`);
+  } else if (m.sinValor) out.push(`${m.sinValor} ${m.sinValor === 1 ? 'falta no tiene' : 'faltas no tienen'} valor de referencia: no se puede estimar lo que se dejó de percibir.${configurar || ' Registra la prestación y su valor en las encuestas.'}`);
   if (m.faltas && m.verificados) out.push(`Se recuperó el ${fmt(m.recuperadosPct)} % de los cupos perdidos (${m.recuperados} de ${m.faltas}).`);
   else if (m.faltas) out.push('Falta verificar si se ocuparon los cupos: marca «Sí, se ocupó» o «No se ocupó» en cada encuesta.');
   return out;
