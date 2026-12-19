@@ -11,6 +11,7 @@ const migration = resolve(root, 'supabase/covadonga/001_encuesta.sql');
 const agendaMigration = resolve(root, 'supabase/covadonga/002_agenda.sql');
 const accessMigration = resolve(root, 'supabase/covadonga/003_acceso.sql');
 const attendanceMigration = resolve(root, 'supabase/covadonga/004_asistencia.sql');
+const settingsMigration = resolve(root, 'supabase/covadonga/005_configuracion.sql');
 export const rolApp = 'appgrd_covadonga_app';
 export const inspection = `select
   to_regclass('public.appgrd_covadonga_agenda') is not null as agenda,
@@ -25,7 +26,17 @@ export const inspection = `select
   exists(select from pg_roles where rolname='appgrd_covadonga_app' and rolcanlogin and not rolsuper
     and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication) as rol,
   coalesce((select col_description(attrelid,attnum) from pg_attribute where attrelid=to_regclass('public.appgrd_covadonga_encuestas')
-    and attname='valor' and not attisdropped),'') as asistencia`;
+    and attname='valor' and not attisdropped),'') as asistencia,
+  coalesce((select obj_description(oid,'pg_class') from pg_class where relnamespace='public'::regnamespace
+    and relname='appgrd_covadonga_especialidades' and relkind='r' and relrowsecurity),'') as configuracion`;
+// Columnas que se pueden escribir en cada tabla de Configuración (nunca nombres recibidos del navegador).
+const columnasCatalogo = { especialidades:['nombre','activo'], profesionales:['nombre','especialidad_id','activo'],
+  prestaciones:['nombre','categoria','especialidad_id','valor','activo'] };
+const catalogo = `jsonb_build_object(
+  'especialidades',coalesce((select jsonb_agg(to_jsonb(e) order by lower(e.nombre)) from public.appgrd_covadonga_especialidades e),'[]'::jsonb),
+  'profesionales',coalesce((select jsonb_agg(to_jsonb(p) order by lower(p.nombre)) from public.appgrd_covadonga_profesionales p),'[]'::jsonb),
+  'prestaciones',coalesce((select jsonb_agg(to_jsonb(p) order by p.categoria,lower(p.nombre)) from public.appgrd_covadonga_prestaciones p),'[]'::jsonb))`;
+const encuestaCampos = ['tipo','edad','especialidad','motivo','otro','recuperacion','prestacion','valor','profesional'];
 
 function options() {
   // La CLI usa su sesión oficial. No heredar overrides de proyecto, URL, claves ni credenciales del servidor.
@@ -41,8 +52,40 @@ const command = args => [resolve(root,'node_modules/supabase/dist/supabase.js'),
 // codificados como literal base64, enviados por stdin, nunca en argv o archivos.
 export function statement(action, row) {
   if (action === 'panel') return 'select public.appgrd_covadonga_panel() as result';
+  if (action === 'catalogo') return `select ${catalogo} as result`;
   const literal = Buffer.from(JSON.stringify(row)).toString('base64');
   const payload = "convert_from(decode('" + literal + "','base64'),'UTF8')::jsonb";
+  // La categoría de la encuesta se toma de la prestación configurada con el mismo nombre.
+  const categoria = `(select c.categoria from public.appgrd_covadonga_prestaciones c where lower(c.nombre)=lower(${payload}->>'prestacion'))`;
+  if (action === 'catalogo/guardar' || action === 'catalogo/eliminar') {
+    const columnas = columnasCatalogo[row?.tabla];
+    if (!columnas) throw Error('Operación no admitida.');
+    const tabla = 'public.appgrd_covadonga_' + row.tabla;
+    // Resultado: ok, duplicado (mismo nombre sin distinguir mayúsculas), referencia (especialidad
+    // inexistente), en_uso (especialidad con profesionales o prestaciones) o no_existe.
+    if (action === 'catalogo/eliminar') return `with p as (select (${payload}->>'id')::int as id),
+      uso as (select ${row.tabla === 'especialidades' ? `(select count(*) from public.appgrd_covadonga_profesionales where especialidad_id=(select id from p))
+        +(select count(*) from public.appgrd_covadonga_prestaciones where especialidad_id=(select id from p))` : '0'} as n),
+      borrada as (delete from ${tabla} t using p, uso where t.id=p.id and uso.n=0 returning 1)
+      select case when (select n from uso)>0 then 'en_uso' when exists(select 1 from borrada) then 'ok' else 'no_existe' end as result`;
+    const ref = columnas.includes('especialidad_id') ? `(select especialidad_id from r) is null or exists(select 1 from public.appgrd_covadonga_especialidades where id=(select especialidad_id from r))` : 'true';
+    return `with r as (select * from jsonb_populate_record(null::${tabla},${payload})),
+      dup as (select exists(select 1 from ${tabla} t, r where lower(t.nombre)=lower(r.nombre) and t.id is distinct from r.id) as d),
+      ref as (select ${ref} as ok),
+      nueva as (insert into ${tabla} (${columnas}) select ${columnas.map(c => 'r.' + c)} from r, dup, ref where r.id is null and not dup.d and ref.ok returning 1),
+      editada as (update ${tabla} t set ${columnas.map(c => c + '=r.' + c)} from r, dup, ref where r.id is not null and t.id=r.id and not dup.d and ref.ok returning 1)
+      select case when (select d from dup) then 'duplicado' when not (select ok from ref) then 'referencia'
+        when exists(select 1 from nueva) or exists(select 1 from editada) then 'ok' else 'no_existe' end as result`;
+  }
+  // Encuestas registradas del mes, con su cita cifrada para que el servidor muestre día, hora y nombre.
+  if (action === 'registros/listar') return `select coalesce(jsonb_agg(to_jsonb(e)||jsonb_build_object('dia_hash',a.dia_hash,'cifrado',a.cifrado)),'[]'::jsonb) as result
+    from public.appgrd_covadonga_encuestas e left join public.appgrd_covadonga_agenda a using(cita_hash) where e.mes=${payload}->>'mes'`;
+  if (action === 'registros/editar') return `with r as (select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,${payload})),
+    editada as (update public.appgrd_covadonga_encuestas e set ${encuestaCampos.map(c => c + '=r.' + c)},categoria=${categoria}
+      from r where e.cita_hash=r.cita_hash returning 1)
+    select exists(select 1 from editada) as result`;
+  if (action === 'registros/eliminar') return `with borrada as (delete from public.appgrd_covadonga_encuestas where cita_hash=${payload}->>'cita_hash' returning 1)
+    select exists(select 1 from borrada) as result`;
   if(action==='agenda/guardar')return `with written as (
     insert into public.appgrd_covadonga_agenda (cita_hash,dia_hash,cifrado)
     select cita_hash,dia_hash,cifrado from jsonb_to_recordset(${payload}) as r(cita_hash text,dia_hash text,cifrado text)
@@ -54,17 +97,18 @@ export function statement(action, row) {
       'cifrado',a.cifrado,'mes',e.mes,'tipo',e.tipo))
     from public.appgrd_covadonga_agenda a join public.appgrd_covadonga_encuestas e using(cita_hash)),'[]'::jsonb)`;
   if(action==='agenda/dia')return `select jsonb_build_object('dia',coalesce((select jsonb_agg(jsonb_build_object(
-      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null,'tipo',e.tipo))
+      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null,'tipo',e.tipo,
+      'encuesta',case when e.cita_hash is null then null else to_jsonb(e)-'cita_hash'-'mes' end))
     from public.appgrd_covadonga_agenda a left join public.appgrd_covadonga_encuestas e using(cita_hash)
     where a.dia_hash=(${payload}->>'dia_hash')),'[]'::jsonb),'historial',${historial}) as result`;
   // Consolidado: agregados de encuestas, citas por día (índices HMAC de los días pedidos) e historial.
-  if(action==='resumen')return `select jsonb_build_object('panel',public.appgrd_covadonga_panel(),
+  if(action==='resumen')return `select jsonb_build_object('panel',public.appgrd_covadonga_panel(),'catalogo',${catalogo},
     'citas',coalesce((select jsonb_object_agg(dia_hash,n) from (select dia_hash,count(*)::int as n
       from public.appgrd_covadonga_agenda where dia_hash in (select jsonb_array_elements_text(${payload}->'dias'))
       group by dia_hash) c),'{}'::jsonb),
     'historial',${historial}) as result`;
   const insert = action === 'encuestas'
-    ? 'insert into public.appgrd_covadonga_encuestas select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,' + payload + ') on conflict (cita_hash) do nothing'
+    ? 'insert into public.appgrd_covadonga_encuestas select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,' + payload + "||jsonb_build_object('categoria'," + categoria + ')) on conflict (cita_hash) do nothing'
     : action === 'meses'
     ? 'insert into public.appgrd_covadonga_meses as prev select * from jsonb_populate_record(null::public.appgrd_covadonga_meses,' + payload + ') on conflict (mes) do update set atendidas=excluded.atendidas,nsp=excluded.nsp,anuladas=excluded.anuladas where to_jsonb(prev) = (' + payload + " -> 'anterior')"
     : null;
@@ -133,13 +177,14 @@ export function run(action, env, execute = cli) {
     const [row] = execute([...target,inspection]);
     if (row?.protegidas === 2 && row.version === 'appgrd_covadonga_001' && row.funciones === 1) {
       if (row.agenda===true && row.sello==='appgrd_covadonga_002') {
-        if (row.politicas === 7 && row.rol === true) {
-          if (row.asistencia === 'appgrd_covadonga_004') return 'instalada';
-          if (row.asistencia === '') return 'asistencia pendiente';
+        if (row.rol === true) {
+          if (row.politicas === 12 && row.asistencia === 'appgrd_covadonga_004' && row.configuracion === 'appgrd_covadonga_005') return 'instalada';
+          if (row.politicas === 7 && row.asistencia === 'appgrd_covadonga_004' && row.configuracion === '') return 'configuración pendiente';
+          if (row.politicas === 7 && row.asistencia === '' && row.configuracion === '') return 'asistencia pendiente';
         }
-        if (row.politicas === 0 && row.asistencia === '') return 'acceso pendiente';
+        if (row.politicas === 0 && row.asistencia === '' && row.configuracion === '') return 'acceso pendiente';
       }
-      if (row.agenda===false && row.sello===null && row.politicas===0 && row.asistencia==='') return 'agenda pendiente';
+      if (row.agenda===false && row.sello===null && row.politicas===0 && row.asistencia==='' && row.configuracion==='') return 'agenda pendiente';
     }
     if (row?.objetos === 0 && row.funciones === 0) return 'pendiente';
     throw Error('Existen objetos de Covadonga con un esquema diferente. Se conserva todo.');
@@ -161,6 +206,10 @@ export function run(action, env, execute = cli) {
     }
     if(state==='asistencia pendiente'){
       execute([...target,'--file',attendanceMigration]);
+      state=status();
+    }
+    if(state==='configuración pendiente'){
+      execute([...target,'--file',settingsMigration]);
       state=status();
     }
     if (state !== 'instalada') throw Error('No se pudo verificar la instalación.');

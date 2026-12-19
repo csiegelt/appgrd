@@ -6,8 +6,8 @@ solo ejemplos en memoria y descarta los cambios al salir.
 
 ## Recepción
 
-La app abre en **Agenda**. El menú tiene tres pestañas: **Agenda**,
-**Indicadores** y **Consolidado mensual**. La encuesta no tiene pestaña propia:
+La app abre en **Agenda**. El menú tiene cuatro pestañas: **Agenda**,
+**Indicadores**, **Consolidado mensual** y **Configuración**. La encuesta no tiene pestaña propia:
 se completa en la tarjeta de cada paciente. El trabajo del día tiene tres pasos:
 ingresar a los pacientes, confirmar las citas y registrar la encuesta de quienes
 no asisten.
@@ -19,8 +19,10 @@ registra únicamente en la encuesta.
    indicadores muestran bloques grises animados (skeleton) en lugar de los datos.
    Si aparece «Sin conexión con Supabase», revisa la
    red y la sesión de la CLI y pulsa **Reintentar**. Elige el día de las citas
-   (por omisión, hoy en Chile), un código estable de agenda o box y una
-   especialidad. **Abrir día** vuelve a consultar la lista.
+   (por omisión, hoy en Chile), un código estable de agenda o box, una
+   especialidad y, si quieres, el **profesional** de esa agenda. La lista de
+   profesionales se filtra por la especialidad; al elegir uno, la especialidad
+   se ajusta a la suya. **Abrir día** vuelve a consultar la lista.
    Revisa la fecha porque la tabla de Medilink puede venir sin ella.
 2. Al iniciar el día, en Medilink selecciona la tabla de Hora a Situación y copia
    con Ctrl+C. Pega en **Pegar tabla o texto** con Ctrl+V. Se admiten tablas del
@@ -66,14 +68,49 @@ registra únicamente en la encuesta.
    usa una categoría breve sin datos personales, clínicos ni contacto. Guarda y
    espera la confirmación: la tarjeta muestra el estado final registrado y no
    admite una segunda encuesta. Una llamada sin respuesta se cuenta una vez.
+   Para corregirla, despliega la tarjeta y usa **Editar encuesta**: el formulario
+   se abre con los datos guardados y **Guardar cambios** la actualiza. **Eliminar
+   encuesta** la borra y la cita queda sin encuesta. En ambos casos los
+   indicadores y las faltas previas se recalculan.
    Si el paciente **asistió**, elige «Asistió» en Estado final (viene marcado si
    Medilink dice «Atendido»): no se piden motivo ni recuperación del cupo y no
    cuenta como falta ni para la reincidencia.
-   En cualquier estado puedes registrar la **prestación** y su **valor** en pesos
-   (opcionales). El valor se agrupa con puntos al escribir; al elegir una
-   prestación ya usada se propone su valor promedio. No escribas datos del
-   paciente en la prestación.
+   En cualquier estado puedes registrar el **profesional**, la **prestación** y
+   su **valor** en pesos (opcionales). El profesional viene de la agenda y se
+   elige entre los de la especialidad. Las prestaciones sugeridas son las de
+   Configuración para esa especialidad, con su categoría y valor. Al elegir una
+   se propone su valor configurado o, si no tiene, el promedio registrado. Una
+   prestación escrita a mano se acepta, pero queda sin categoría. El valor se
+   agrupa con puntos al escribir. No escribas datos del paciente en la prestación.
 9. **Limpiar pantalla** solo descarta los datos de la pestaña; lo guardado se conserva.
+
+## Configuración
+
+Cuatro secciones, con flechas del teclado para pasar entre ellas:
+
+- **Prestaciones**: nombre, categoría (**consulta**, **procedimiento** o
+  **examen**), especialidad y valor en pesos. Sin especialidad, la prestación se
+  ofrece en todas. La migración 005 crea 45 prestaciones base (21 consultas,
+  9 procedimientos y 15 exámenes) **sin valor**: fija los precios del centro con
+  **Editar**. La lista se filtra por nombre, categoría y especialidad, y muestra
+  cuántas prestaciones no tienen valor.
+- **Especialidades**: las de la agenda, la encuesta y los indicadores. Se cargan
+  las que ya usaba la app; «Sin dato» siempre está disponible. Una especialidad
+  con profesionales o prestaciones no se elimina: desactívala o reasígnalos antes.
+- **Profesionales**: nombre y especialidad. Se eligen en la agenda del día y en
+  la encuesta. No se cargan profesionales base.
+- **Encuestas registradas**: las encuestas del mes con día, hora y nombre del
+  paciente (sin RUT ni teléfono), estado final, especialidad, profesional,
+  prestación y valor. **Abrir en agenda** lleva a la tarjeta de la cita con la
+  encuesta lista para corregir. **Eliminar** la borra. Las encuestas antiguas
+  sin cita en la agenda solo se pueden eliminar.
+
+Los nombres son únicos sin distinguir mayúsculas. Lo desactivado deja de
+ofrecerse, pero se conserva. Las encuestas guardan el nombre vigente al
+registrarlas: renombrar o eliminar una prestación, especialidad o profesional
+no cambia las encuestas anteriores (corrígelas desde la tarjeta si hace falta).
+La categoría de cada encuesta la asigna el servidor según la prestación
+configurada con ese nombre.
 
 ## Lectura del panel
 
@@ -111,8 +148,10 @@ consultar Supabase.
 - **Valor perdido**: suma del valor de las faltas cuyo cupo no se recuperó. Indica
   cuántas faltas tienen valor registrado; las que no lo tienen no suman.
 - **Atenciones registradas**: encuestas «Asistió» y el valor de esas prestaciones.
-- **Prestaciones del mes**: tabla con asistencias, faltas, valor atendido y valor
-  perdido por prestación, ordenada por valor perdido.
+- **Prestaciones del mes**: tabla con la categoría, asistencias, faltas, valor
+  atendido y valor perdido por prestación, ordenada por valor perdido.
+- **Por categoría** y **Por profesional**: los mismos totales agrupados.
+  **Lectura para decidir** indica qué categoría concentra el valor perdido.
 
 Cada indicador muestra la variación frente al mes anterior con flecha (▲ ▼) y
 texto, en verde si mejora y en rojo si empeora. **Lectura para decidir** resume
@@ -143,9 +182,11 @@ La CLI oficial de Supabase instalada en el proyecto necesita una sesión con acc
 al proyecto. `npx supabase login` la inicia. `npm run db:check` solo consulta el
 catálogo. `npm run db:migrate` comprueba el nombre y la referencia de destino.
 Instala el esquema de encuestas 001 si está libre y agrega, si faltan, la
-agenda 002, el usuario limitado 003 y la asistencia con prestación y valor 004.
-La 004 es compatible con la versión anterior de la app: sus columnas son
-opcionales y el panel solo agrega campos. Verifica cada paso y conserva esquemas incompatibles para revisión.
+agenda 002, el usuario limitado 003, la asistencia con prestación y valor 004 y
+la configuración 005 (especialidades, profesionales y prestaciones base, y
+profesional y categoría en la encuesta). La 004 y la 005 son compatibles con la
+versión anterior de la app: sus columnas son opcionales y el panel solo agrega
+campos. Aplícalas antes de publicar la versión que las usa. Verifica cada paso y conserva esquemas incompatibles para revisión.
 Los scripts están separados del historial del aula. Iniciar la app no migra la base.
 
 El `.env` ignorado contiene `APPGRD_DB_PROJECT=appcmst`, `APPGRD_DB_PREFIX=appgrd_`,
@@ -163,9 +204,10 @@ cuando dejes el equipo.
 ## App publicada en Vercel
 
 En Vercel la app no usa la CLI. Se conecta al pooler de Supabase con un usuario
-limitado, `appgrd_covadonga_app` (migración 003). Ese usuario solo lee y agrega
-filas en las tablas de Covadonga: no borra, no modifica citas ni encuestas y no
-ve otras tablas del proyecto. Además se pide la **clave de recepción**. La sesión
+limitado, `appgrd_covadonga_app` (migración 003). Ese usuario lee y agrega
+filas en las tablas de Covadonga, no borra ni modifica citas de la agenda y no
+ve otras tablas del proyecto. Desde la migración 005 también corrige y elimina
+encuestas y administra Configuración. Además se pide la **clave de recepción**. La sesión
 dura 8 horas en una cookie firmada, protegida y limitada a la API de Covadonga.
 Cambiar la clave cierra todas las sesiones. Diez intentos fallidos en cinco
 minutos bloquean el ingreso por un rato.
@@ -215,15 +257,16 @@ Se guarda un HMAC del identificador de cita. En modo manual se usa el código de
 Medilink. En agenda se genera con día, box, hora y un sufijo aleatorio, para que
 un mismo paciente pueda repetirse. Las citas guardadas antes, sin sufijo, siguen
 válidas. Un reintento usa el mismo código y no duplica la cita. Usa siempre el
-mismo método para la misma cita. Mezclar métodos puede duplicar el evento. Se rechaza una segunda encuesta con el mismo identificador. No se
-sobrescribe una encuesta individual desde la interfaz.
+mismo método para la misma cita. Mezclar métodos puede duplicar el evento. Se rechaza una segunda encuesta con el mismo identificador. Una
+encuesta se corrige o elimina solo de forma explícita, desde su tarjeta o desde
+Configuración; el mes de la cita no se cambia.
 
 ## Evidencia reproducible
 
 `npm run ocr:setup` comprueba el modelo local de español y solo lo descarga si
 falta. La ejecución de OCR usa Tesseract.js en el navegador con recursos del
 mismo servidor. `node --test tests/covadonga*.test.mjs` verifica los cálculos,
-la API HTTP, las dos migraciones y los permisos en PostgreSQL en memoria.
+la API HTTP, las migraciones y los permisos en PostgreSQL en memoria.
 Comprueba el rechazo de otros orígenes y hosts, la desactivación fuera del
 equipo local, la migración 003 y los permisos del usuario limitado (lee y agrega,
 sin borrar, modificar ni ver otras tablas), el verificador SCRAM, la clave de
@@ -233,7 +276,10 @@ atendidas, recuperación por día con el estado final de la encuesta, vinculaci�
 de la encuesta, reincidencia por RUT entre citas, conteo de citas por mes con
 índices de día, consolidado mensual, formato de RUT y teléfono, la encuesta «Asistió» sin motivo ni recuperación,
 la prestación con valor (validación, restricciones de la migración 004 y totales
-del panel), y rechazo de
+del panel), la migración 005 (prestaciones base iguales a las del modo de prueba,
+nombres únicos, especialidad existente y en uso, permisos del usuario limitado),
+las rutas de Configuración y de encuestas registradas (lista sin RUT ni teléfono,
+corrección con categoría recalculada, eliminación por cita o índice), y rechazo de
 filas con índices alterados o contenido cifrado intercambiado.
 
 En Edge se comprueba que la página se conecta sola, sin clave, y que pegar una
@@ -249,4 +295,8 @@ servidor local y que la imagen y las filas desmarcadas nunca se envían. Tambié
 verifica la salida, el consolidado mensual (indicadores, hallazgos, gráfico con
 detalle accesible y tabla), los skeleton de carga del panel y de la lista, el ingreso con clave de la app
 publicada (clave incorrecta, entrada y salida) con respuestas simuladas, y un
-ancho móvil de 375 píxeles con la tarjeta desplegada. Las pruebas usan datos ficticios y base en memoria.
+ancho móvil de 375 píxeles con la tarjeta desplegada. En Configuración edita el
+valor de una prestación base, crea una especialidad (y rechaza el duplicado), un
+profesional y una prestación, impide eliminar una especialidad en uso, elimina
+la prestación, lista las encuestas del mes, abre una en la agenda para
+corregirla con profesional y luego la elimina desde la tarjeta. Las pruebas usan datos ficticios y base en memoria.

@@ -6,7 +6,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
 import { run, statement, inspection, scram, acceso } from '../scripts/covadonga-db.mjs';
 import { covadongaAPI } from '../lib/covadonga.mjs';
-import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos } from '../js/covadonga-datos.js';
+import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos,
+  itemCatalogo, editarCatalogo, catalogoInicial, prestacionesBase } from '../js/covadonga-datos.js';
 import { filas, rutValido, validarFila, formatearRut, formatearFono } from '../js/covadonga-filas.js';
 import { safePath } from '../scripts/ai/review-core.mjs';
 
@@ -16,20 +17,50 @@ export const config = { APPGRD_DB_PROJECT:'appcmst', APPGRD_DB_PREFIX:'appgrd_',
   COVADONGA_CITA_KEY:'a'.repeat(64), COVADONGA_DB:'cli' };
 
 test('solo permite las opciones documentadas, sin campos personales ni números en el detalle',()=>{
-  assert.deepEqual(encuesta({...fixture,paciente:'Ficticio',rut:'data'}),{...fixture,prestacion:null,valor:null});
-  // Asistió: sin motivo, detalle ni recuperación. Prestación y valor opcionales, en pesos.
-  assert.deepEqual(encuesta({...fixture,tipo:'asistio',prestacion:' Consulta  general ',valor:'$ 25.000'}),
-    {...fixture,tipo:'asistio',motivo:null,otro:null,recuperacion:null,prestacion:'Consulta general',valor:25000});
+  assert.deepEqual(encuesta({...fixture,paciente:'Ficticio',rut:'data'}),{...fixture,prestacion:null,valor:null,profesional:null});
+  // Asistió: sin motivo, detalle ni recuperación. Prestación, valor en pesos y profesional opcionales.
+  assert.deepEqual(encuesta({...fixture,tipo:'asistio',prestacion:' Consulta  general ',valor:'$ 25.000',profesional:' Dra.  Ana Ejemplo '}),
+    {...fixture,tipo:'asistio',motivo:null,otro:null,recuperacion:null,prestacion:'Consulta general',valor:25000,profesional:'Dra. Ana Ejemplo'});
+  // Especialidades creadas en Configuración: se acepta cualquier nombre con formato válido.
+  assert.equal(encuesta({...fixture,especialidad:'Broncopulmonar'}).especialidad,'Broncopulmonar');
+  for(const data of [{profesional:'Dr. 123'},{profesional:7},{especialidad:'Especialidad 2'},{especialidad:'<b>'},{especialidad:7}])
+    assert.throws(()=>encuesta({...fixture,...data}),JSON.stringify(data));
   assert.equal(encuesta({...fixture,prestacion:'Ecografía 4D',valor:0}).valor,0);
   for(const data of [{valor:'25000'},{prestacion:'x',valor:'1'},{prestacion:'Consulta',valor:'1,5'},{prestacion:'Consulta',valor:'123456789'},
     {prestacion:'correo@ejemplo.test'},{prestacion:'Consulta',valor:{}},{prestacion:7}])
     assert.throws(()=>encuesta({...fixture,...data}),JSON.stringify(data));
   for (const data of [{mes:'2026-13'},{cita:''},{motivo:'imaginar'},{motivo:'toString'},{motivo:'confirmo',tipo:'tardia'},
-    {otro:'dato 123'},{otro:null},{edad:'-1'},{especialidad:'sin control'},{tipo:'atendida'},{recuperacion:'sí'}]) {
+    {otro:'dato 123'},{otro:null},{edad:'-1'},{especialidad:'x'},{tipo:'atendida'},{recuperacion:'sí'}]) {
     assert.throws(()=>encuesta({...fixture,...data}));
   }
   assert.equal(encuesta({...fixture,motivo:'rechaza'}).otro,null);
   for(const v of ['','1.2','-1','3e2',null,[],true])assert.throws(()=>cierre({mes:'2027-02',nsp:v,anuladas:1,atendidas:1}));
+});
+test('configuración: nombres válidos, categoría, valor, especialidad existente, únicos y en uso',()=>{
+  assert.deepEqual(itemCatalogo('prestaciones',{nombre:' Test  de marcha ',categoria:'examen',especialidad_id:'3',valor:'$ 35.000',activo:false}),
+    {id:null,nombre:'Test de marcha',categoria:'examen',especialidad_id:3,valor:35000,activo:false});
+  assert.deepEqual(itemCatalogo('especialidades',{id:4,nombre:'Broncopulmonar'}),{id:4,nombre:'Broncopulmonar',activo:true});
+  assert.deepEqual(itemCatalogo('profesionales',{nombre:'Dra. Ana Ejemplo',especialidad_id:2}),{id:null,nombre:'Dra. Ana Ejemplo',especialidad_id:2,activo:true});
+  for(const [tabla,d] of [['otra',{nombre:'Algo'}],['especialidades',{nombre:'Esp 2'}],['especialidades',{nombre:'x'}],['profesionales',{nombre:'Dra. Ana'}],
+    ['profesionales',{nombre:'Dr. 7 Ejemplo',especialidad_id:1}],['prestaciones',{nombre:'Consulta',categoria:'otra'}],['prestaciones',{nombre:'Consulta',categoria:'consulta',valor:'1,5'}],
+    ['prestaciones',{nombre:'correo@ejemplo.test',categoria:'consulta'}],['especialidades',{id:'0',nombre:'Válida'}],['especialidades',{id:-1,nombre:'Válida'}]])
+    assert.throws(()=>itemCatalogo(tabla,d),JSON.stringify([tabla,d]));
+  const c=catalogoInicial({'Electrocardiograma':20000},[['Dra. Ana Ejemplo','Cardiología']]);
+  assert.equal(c.especialidades.length,especialidades.length-1);assert.equal(c.prestaciones.length,prestacionesBase.length);
+  assert.deepEqual(c.prestaciones.find(p=>p.nombre==='Electrocardiograma'),{id:31,nombre:'Electrocardiograma',categoria:'examen',especialidad_id:1,valor:20000,activo:true});
+  assert.equal(c.prestaciones.find(p=>p.nombre==='Control médico').especialidad_id,null);
+  // Mismas reglas que la base: nombre único sin distinguir mayúsculas, especialidad existente y en uso.
+  const nueva=editarCatalogo(c,'guardar','especialidades',{id:null,nombre:'Broncopulmonar',activo:true});
+  assert.deepEqual(nueva.especialidades.at(-1),{id:c.especialidades.length+1,nombre:'Broncopulmonar',activo:true});
+  assert.equal(c.especialidades.length,especialidades.length-1);
+  for(const [accion,tabla,item,motivo] of [['guardar','especialidades',{id:null,nombre:'cardiología'},'duplicado'],
+    ['guardar','profesionales',{id:null,nombre:'Dr. Otro Ejemplo',especialidad_id:999},'referencia'],
+    ['guardar','prestaciones',{id:999,nombre:'Nueva',categoria:'examen',especialidad_id:null},'no_existe'],
+    ['eliminar','especialidades',{id:1},'en_uso'],['eliminar','profesionales',{id:9},'no_existe']])
+    assert.throws(()=>editarCatalogo(c,accion,tabla,item),e=>e.motivo===motivo&&e.status===(motivo==='no_existe'?404:409),motivo);
+  const editada=editarCatalogo(c,'guardar','prestaciones',{...c.prestaciones[0],valor:18000});
+  assert.equal(editada.prestaciones[0].valor,18000);assert.equal(c.prestaciones[0].valor,null);
+  assert.equal(editarCatalogo(nueva,'eliminar','especialidades',{id:nueva.especialidades.at(-1).id}).especialidades.length,c.especialidades.length);
 });
 test('tasas globales ponderadas y ausencia de denominador',()=>{
   const t=tasas([{atendidas:8,nsp:2,anuladas:2},{atendidas:82,nsp:8,anuladas:8}]);
@@ -57,16 +88,23 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
   const [enero,febrero]=consolidar(rows,[{mes:'2027-02',n:40},{mes:'2027-03',n:0}],eventos);
   assert.deepEqual({...febrero,motivo:febrero.motivo.id},{mes:'2027-02',agendadas:40,completa:true,atendidas:32,nsp:3,tardias:1,anticipadas:4,faltas:4,
     recuperados:3,verificados:3,perdidos:1,recuperadosPct:75,contacto:75,nspPct:300/35,combinada:400/36,motivo:'agenda',
-    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75,asistencias:0,valorPerdido:0,valorAtendido:0,sinValor:4,prestaciones:[]});
+    pacientes:3,reincidentes:2,reincidenciaPct:200/3,concentracion:75,asistencias:0,valorPerdido:0,valorAtendido:0,sinValor:4,prestaciones:[],categorias:[],profesionales:[]});
   // Asistencias y valor por prestación: perdido = faltas cuyo cupo no se recuperó.
-  const conValor=[{mes:'2027-04',tipo:'asistio',motivo:null,recuperacion:null,prestacion:'Consulta',n:5,valor:100000,con_valor:5},
-    {mes:'2027-04',tipo:'nsp',motivo:'agenda',recuperacion:'no',prestacion:'Consulta',n:2,valor:40000,con_valor:2},
-    {mes:'2027-04',tipo:'tardia',motivo:'agenda',recuperacion:'si',prestacion:'Ecografía',n:1,valor:50000,con_valor:1},
-    {mes:'2027-04',tipo:'nsp',motivo:'otro',recuperacion:'pendiente',prestacion:null,n:1,valor:null,con_valor:0},
-    {mes:'2027-04',tipo:'anticipada',motivo:'agenda',recuperacion:'pendiente',prestacion:'Ecografía',n:3,valor:150000,con_valor:3}];
+  const ana='Dra. Ana Ejemplo', pablo='Dr. Pablo Prueba';
+  const conValor=[{mes:'2027-04',tipo:'asistio',motivo:null,recuperacion:null,prestacion:'Consulta',categoria:'consulta',profesional:ana,n:5,valor:100000,con_valor:5},
+    {mes:'2027-04',tipo:'nsp',motivo:'agenda',recuperacion:'no',prestacion:'Consulta',categoria:'consulta',profesional:ana,n:2,valor:40000,con_valor:2},
+    {mes:'2027-04',tipo:'tardia',motivo:'agenda',recuperacion:'si',prestacion:'Ecografía',categoria:'examen',profesional:pablo,n:1,valor:50000,con_valor:1},
+    {mes:'2027-04',tipo:'nsp',motivo:'otro',recuperacion:'pendiente',prestacion:null,categoria:null,profesional:null,n:1,valor:null,con_valor:0},
+    {mes:'2027-04',tipo:'anticipada',motivo:'agenda',recuperacion:'pendiente',prestacion:'Ecografía',categoria:'examen',profesional:pablo,n:3,valor:150000,con_valor:3}];
   const [abril]=consolidar(conValor,[{mes:'2027-04',n:12}],[]);
   assert.deepEqual([abril.asistencias,abril.faltas,abril.atendidas,abril.valorPerdido,abril.valorAtendido,abril.sinValor,abril.completa],[5,4,5,40000,100000,1,true]);
-  assert.deepEqual(abril.prestaciones,[{nombre:'Consulta',asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},{nombre:'Ecografía',asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
+  assert.deepEqual(abril.prestaciones,[{nombre:'Consulta',categoria:'consulta',asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},
+    {nombre:'Ecografía',categoria:'examen',asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
+  // Por categoría (en su orden) y por profesional; la anulación anticipada y la falta sin prestación no entran.
+  assert.deepEqual(abril.categorias,[{nombre:'Consulta',asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},{nombre:'Examen',asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
+  assert.deepEqual(abril.profesionales,[{nombre:ana,asistio:5,faltas:2,valorAtendido:100000,valorPerdido:40000},{nombre:pablo,asistio:0,faltas:1,valorAtendido:0,valorPerdido:0}]);
+  const [mayo]=consolidar([...conValor.map(r=>({...r,mes:'2027-05'})),{mes:'2027-05',tipo:'nsp',motivo:'agenda',recuperacion:'no',prestacion:'Holter',categoria:'examen',n:1,valor:60000,con_valor:1}],[],[]);
+  assert.match(hallazgos(mayo).join(' '),/Por categoría, «Examen» concentra el 60,0 % del valor perdido./);
   assert.equal(analizar(conValor).total,4);
   assert.match(hallazgos(abril).join(' '),/Las faltas sin recuperar suman \$40\.000; la mayor parte en «Consulta» \(\$40\.000\)\. 1 falta no tiene valor registrado\./);
   // Sin agenda cargada no hay denominador: las tasas quedan vacías y se pide cargarla.
@@ -76,7 +114,7 @@ test('consolidado mensual automático y reincidencia por paciente',()=>{
 });
 test('acceso publicado: contraseña aleatoria enviada como verificador y pooler que la acepta',async()=>{
   const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY',region:'sa-east-1'};
-  const instalada=args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:7,rol:true,asistencia:'appgrd_covadonga_004'}];
+  const instalada=args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:12,rol:true,asistencia:'appgrd_covadonga_004',configuracion:'appgrd_covadonga_005'}];
   let sql='', guardada='';
   const r=await acceso(config,{execute:instalada,setPassword:(ref,s)=>{assert.equal(ref,project.id);sql=s;},
     probar:async url=>url.includes('@aws-1-'),guardar:url=>{guardada=url;}});
@@ -88,7 +126,7 @@ test('acceso publicado: contraseña aleatoria enviada como verificador y pooler 
   // La URL guardada es exactamente la que acepta la app publicada.
   const env={...config,COVADONGA_DB:'url',VERCEL:'1',COVADONGA_DATABASE_URL:guardada,COVADONGA_PASSWORD:'clave de prueba 2027'};
   await assert.rejects(covadongaAPI({env,json:()=>{},readJSON:async()=>({}),query:async()=>{throw Error('no');}})({method:'GET',headers:{}},{},'panel','https://app.example.test'),{status:401,code:'LOGIN'});
-  await assert.rejects(acceso(config,{execute:args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:0,asistencia:''}]}),/db:migrate/);
+  await assert.rejects(acceso(config,{execute:args=>args[0]==='projects'?[project]:[{protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:true,sello:'appgrd_covadonga_002',politicas:0,asistencia:'',configuracion:''}]}),/db:migrate/);
 });
 test('app publicada: clave de recepción, sesión firmada y variables faltantes sin valores',async()=>{
   const url='postgresql://appgrd_covadonga_app.'+config.APPGRD_DB_REF+':'+'x'.repeat(43)+'@aws-1-sa-east-1.pooler.supabase.com:6543/postgres';
@@ -97,7 +135,7 @@ test('app publicada: clave de recepción, sesión firmada y variables faltantes 
   let consultas=0, enviado;
   const respuesta=()=>({headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;}});
   const crear=(e=env)=>covadongaAPI({env:e,json:(res,status,data)=>{enviado={status,data,cookie:res.headers?.['set-cookie']};},readJSON:async req=>req.body,
-    query:async()=>{consultas++;return {panel:{encuestas:[],meses:[]},citas:{},historial:[]};}});
+    query:async()=>{consultas++;return {panel:{encuestas:[],meses:[]},catalogo:{especialidades:[],profesionales:[],prestaciones:[]},citas:{},historial:[]};}});
   const api=crear();
   const llamar=(route,{method='GET',body,cookie,desde=origen,app=api}={})=>app({method,body,headers:cookie?{cookie}:{}},respuesta(),route,desde).then(()=>enviado);
   await assert.rejects(llamar('panel'),{status:401,code:'LOGIN'});
@@ -175,16 +213,16 @@ test('el destino, los estados parciales, el pin, el perfil y la revisión de arc
   const exec=(list,partial=false)=>args=>{
     if(args[0]==='projects')return list;
     assert.deepEqual(args.slice(0,5),['db','query','--linked','--project-ref',project.id]);
-    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(['001_encuesta.sql','002_agenda.sql','003_acceso.sql','004_asistencia.sql'][writes]));writes++;return;}
-    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes>=2,sello:writes>=2?'appgrd_covadonga_002':null,politicas:writes>=3?7:0,rol:writes>=3,
-      asistencia:writes>=4?'appgrd_covadonga_004':''}:{objetos:+partial,funciones:0,politicas:0,asistencia:''}];
+    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(['001_encuesta.sql','002_agenda.sql','003_acceso.sql','004_asistencia.sql','005_configuracion.sql'][writes]));writes++;return;}
+    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes>=2,sello:writes>=2?'appgrd_covadonga_002':null,politicas:writes>=5?12:writes>=3?7:0,rol:writes>=3,
+      asistencia:writes>=4?'appgrd_covadonga_004':'',configuracion:writes>=5?'appgrd_covadonga_005':''}:{objetos:+partial,funciones:0,politicas:0,asistencia:'',configuracion:''}];
   };
   for(const list of [[],[project,project],[{...project,name:'other'}],[{...project,status:'PAUSED'}],[{...project,id:'b'.repeat(20)}]])assert.throws(()=>run('migrate',config,exec(list)));
   assert.throws(()=>run('migrate',{...config,APPGRD_DB_REF:''},exec([project])));
   assert.throws(()=>run('migrate',config,exec([project],true)));
   assert.equal(run('check',config,exec([project])).state,'pendiente');assert.equal(writes,0);
   for(let i=0;i<2;i++)assert.equal(run('migrate',config,exec([project])).state,'instalada');
-  assert.equal(writes,4);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
+  assert.equal(writes,5);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
 });
 test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y totales',async t=>{
   const db=new PGlite();
@@ -207,12 +245,25 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal((await db.query(inspection)).rows[0].asistencia,'');
   await db.exec(readFileSync('supabase/covadonga/004_asistencia.sql','utf8'));
   assert.equal((await db.query(inspection)).rows[0].asistencia,'appgrd_covadonga_004');
+  assert.deepEqual([(await db.query(inspection)).rows[0].configuracion,(await db.query(inspection)).rows[0].politicas],['',7]);
+  await db.exec(readFileSync('supabase/covadonga/005_configuracion.sql','utf8'));
+  assert.deepEqual([(await db.query(inspection)).rows[0].configuracion,(await db.query(inspection)).rows[0].politicas],['appgrd_covadonga_005',12]);
+  // Especialidades y prestaciones base, iguales a las del modo de prueba, sin valor.
+  assert.deepEqual((await db.query('select nombre from public.appgrd_covadonga_especialidades order by id')).rows.map(r=>r.nombre),especialidades.filter(e=>e!=='Sin dato'));
+  assert.deepEqual((await db.query(`select p.nombre,p.categoria,e.nombre as especialidad,p.valor from public.appgrd_covadonga_prestaciones p
+    left join public.appgrd_covadonga_especialidades e on e.id=p.especialidad_id order by p.id`)).rows.map(r=>[r.nombre,r.categoria,r.especialidad,r.valor]),
+    prestacionesBase.map(p=>[...p,null]));
+  for(const malo of ["insert into public.appgrd_covadonga_especialidades (nombre) values ('CARDIOLOGÍA')","insert into public.appgrd_covadonga_especialidades (nombre) values ('Esp 2')",
+    "insert into public.appgrd_covadonga_prestaciones (nombre,categoria) values ('Nueva','otra')","insert into public.appgrd_covadonga_prestaciones (nombre,categoria,valor) values ('Nueva','examen',-1)",
+    "insert into public.appgrd_covadonga_profesionales (nombre,especialidad_id) values ('Dra. Ejemplo',999)"])
+    await assert.rejects(db.query(malo),/violates|duplicate/,malo);
   // Asistió sin motivo ni recuperación; las demás encuestas los siguen exigiendo. El valor necesita la prestación.
-  for(const malo of [{tipo:'asistio',motivo:'agenda'},{tipo:'asistio',recuperacion:'si'},{motivo:null},{recuperacion:null},{valor:1000},{prestacion:'x'},{prestacion:'Consulta',valor:-1}])
+  for(const malo of [{tipo:'asistio',motivo:'agenda'},{tipo:'asistio',recuperacion:'si'},{motivo:null},{recuperacion:null},{valor:1000},{prestacion:'x'},{prestacion:'Consulta',valor:-1},{profesional:'Dr. 7'}])
     await assert.rejects(db.query(statement('encuestas',{...encuesta(fixture),cita:undefined,cita_hash:'c'.repeat(64),...(malo.tipo?{motivo:null,recuperacion:null}:{}),...malo})),/violates/,JSON.stringify(malo));
   for(const role of ['anon','authenticated','service_role']){
     await db.exec('set role '+role);
-    for(const query of ['select * from public.appgrd_covadonga_agenda','select * from public.appgrd_covadonga_encuestas','select * from public.appgrd_covadonga_meses',statement('panel')])await assert.rejects(db.query(query),/permission denied/);
+    for(const query of ['select * from public.appgrd_covadonga_agenda','select * from public.appgrd_covadonga_encuestas','select * from public.appgrd_covadonga_meses',statement('panel'),
+      'select * from public.appgrd_covadonga_especialidades','select * from public.appgrd_covadonga_profesionales','select * from public.appgrd_covadonga_prestaciones'])await assert.rejects(db.query(query),/permission denied/);
     await db.exec('reset role');
   }
   const result=async sql=>(await db.query(sql)).rows[0].result;
@@ -254,7 +305,8 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal(panel.meses.length,1);assert.equal(panel.meses[0].nsp,9);
   assert.equal(panel.encuestas[0].n,1);
   assert.deepEqual(panel.encuestas.find(r=>r.tipo==='asistio'),{mes:fixture.mes,tipo:'asistio',edad:fixture.edad,especialidad:fixture.especialidad,
-    motivo:null,recuperacion:null,prestacion:'Consulta de prueba',n:1,valor:25000,con_valor:1});
+    motivo:null,recuperacion:null,prestacion:'Consulta de prueba',categoria:null,profesional:null,n:1,valor:25000,con_valor:1});
+  assert.equal(panel.catalogo.prestaciones.length,prestacionesBase.length);
   assert.ok(!JSON.stringify(panel).includes(fixture.otro)&&!('cita_hash' in panel.encuestas[0]));
   const id='AG-2027-01-01-A-0810', mismo={...registro,cita:id+'-ABCDEF'};
   for(const rows of [[],[mismo,mismo],[{...registro,rut:'111'}],[registro,{...registro,dia:'2027-01-02'}]])
@@ -270,13 +322,16 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   const delDia=async()=>(await (await send('agenda/dia',fecha)).json());
   const primero=await delDia();
   assert.equal(primero.length,2);
-  assert.deepEqual(primero.find(r=>r.cita===id),{...registro,cita:id,hecha:false,tipo:null,previas:0});
+  assert.deepEqual(primero.find(r=>r.cita===id),{...registro,cita:id,profesional:'',hecha:false,tipo:null,encuesta:null,previas:0});
   const otra=primero.find(r=>r.cita!==id).cita;
   assert.match(otra,/^AG-2027-01-01-A-0810-[A-Z2-9]{6}$/);
   assert.deepEqual(await (await send('agenda/dia',{dia:'2027-01-02'})).json(),[]);
   assert.equal((await send('encuestas',{...fixture,cita:id})).status,201);
   const conEncuesta=(await delDia()).find(r=>r.cita===id);
   assert.equal(conEncuesta.hecha,true);assert.equal(conEncuesta.tipo,fixture.tipo);assert.equal(conEncuesta.previas,0);
+  // La tarjeta recibe los datos de la encuesta para corregirla (sin el índice de la cita).
+  assert.deepEqual(conEncuesta.encuesta,{tipo:'nsp',edad:fixture.edad,especialidad:fixture.especialidad,motivo:'otro',otro:fixture.otro,recuperacion:'pendiente',
+    prestacion:null,valor:null,categoria:null,profesional:null});
   // El mismo RUT en otra cita del día cuenta como falta previa: el paciente reincide.
   assert.equal((await delDia()).find(r=>r.cita===otra).previas,1);
   assert.equal((await send('encuestas',{...fixture,cita:otra,motivo:'reincidente'})).status,201);
@@ -292,6 +347,50 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal(conCitas.reincidencia.length,2);
   assert.equal(new Set(conCitas.reincidencia.map(e=>e.p)).size,1);
   assert.equal(reincidencia(conCitas.reincidencia,fixture.mes).reincidentes,1);
+  // Configuración: nombres únicos, especialidad existente y en uso; cada cambio devuelve el catálogo completo.
+  const guardar=async body=>{const r=await send('catalogo/guardar',body);return {status:r.status,data:await r.json()};};
+  const base=await guardar({tabla:'especialidades',nombre:'Broncopulmonar'});
+  assert.equal(base.status,200);assert.equal(base.data.prestaciones.length,prestacionesBase.length);
+  const bronco=base.data.especialidades.find(e=>e.nombre==='Broncopulmonar');
+  assert.deepEqual(bronco,{id:bronco.id,nombre:'Broncopulmonar',activo:true});
+  for(const [body,status] of [[{tabla:'especialidades',nombre:'broncopulmonar'},409],[{tabla:'prestaciones',nombre:'espirometría',categoria:'examen'},409],
+    [{tabla:'profesionales',nombre:'Dra. Ana Ejemplo',especialidad_id:999999},409],[{tabla:'otra',nombre:'Algo'},400],[{tabla:'prestaciones',nombre:'Sin categoría'},400],
+    [{tabla:'especialidades',id:999999,nombre:'Inexistente'},404],[{tabla:'especialidades',nombre:'Ajena'},403]])
+    assert.equal((await send('catalogo/guardar',body,status===403?'https://example.com':origin)).status,status,JSON.stringify(body));
+  const ana=(await guardar({tabla:'profesionales',nombre:'Dra. Ana Ejemplo',especialidad_id:bronco.id})).data.profesionales[0];
+  assert.deepEqual(ana,{id:ana.id,nombre:'Dra. Ana Ejemplo',especialidad_id:bronco.id,activo:true});
+  const marcha=(await guardar({tabla:'prestaciones',nombre:'Test de marcha',categoria:'examen',especialidad_id:bronco.id,valor:'$ 35.000'})).data.prestaciones.find(p=>p.nombre==='Test de marcha');
+  assert.deepEqual(marcha,{id:marcha.id,nombre:'Test de marcha',categoria:'examen',especialidad_id:bronco.id,valor:35000,activo:true});
+  assert.deepEqual((await guardar({...marcha,tabla:'prestaciones',valor:40000,activo:false})).data.prestaciones.find(p=>p.id===marcha.id),{...marcha,valor:40000,activo:false});
+  assert.equal((await send('catalogo/eliminar',{tabla:'especialidades',id:bronco.id})).status,409);
+  assert.equal((await send('catalogo/eliminar',{tabla:'profesionales',id:'x'})).status,400);
+  // Encuestas registradas: lista del mes con día, hora y nombre (sin RUT ni teléfono), corrección y eliminación.
+  const nueva='AG-2027-01-03-A-0900';
+  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,dia:'2027-01-03',hora:'09:00',nombre:'Prueba Registro',profesional:'Dra. Ana Ejemplo',cita:nueva}]})).json(),1);
+  assert.equal((await send('encuestas',{...fixture,cita:nueva,prestacion:'test de marcha',valor:'40000',profesional:'Dra. Ana Ejemplo'})).status,201);
+  const lista=await (await send('registros/listar',{mes:fixture.mes})).json();
+  const fila=lista.find(r=>r.cita===nueva), legado=lista.find(r=>r.cita===null&&r.prestacion==='Consulta de prueba');
+  assert.match(fila.id,/^[0-9a-f]{64}$/);
+  assert.deepEqual({...fila,id:null},{id:null,mes:fixture.mes,tipo:'nsp',edad:fixture.edad,especialidad:fixture.especialidad,motivo:'otro',otro:fixture.otro,recuperacion:'pendiente',
+    prestacion:'test de marcha',valor:40000,categoria:'examen',profesional:'Dra. Ana Ejemplo',cita:nueva,dia:'2027-01-03',hora:'09:00',nombre:'Prueba Registro',box:'A'});
+  assert.equal(legado.nombre,null);assert.equal(lista.filter(r=>r.nombre==='Abril Luna De Prueba').length,2);
+  assert.doesNotMatch(JSON.stringify(lista),/12345678-5|56900000000|cifrado|dia_hash/);
+  assert.equal((await send('registros/listar',{mes:'2027-13'})).status,400);
+  // Corrección a «Asistió»: sin motivo ni recuperación, y la categoría se recalcula con la prestación.
+  assert.equal((await send('registros/editar',{...fixture,cita:nueva,tipo:'asistio',prestacion:'Electrocardiograma',valor:'20000'})).status,200);
+  const corregida=(await (await send('agenda/dia',{dia:'2027-01-03'})).json())[0];
+  assert.equal(corregida.profesional,'Dra. Ana Ejemplo');
+  assert.deepEqual(corregida.encuesta,{tipo:'asistio',edad:fixture.edad,especialidad:fixture.especialidad,motivo:null,otro:null,recuperacion:null,
+    prestacion:'Electrocardiograma',valor:20000,categoria:'examen',profesional:null});
+  assert.equal((await send('registros/editar',{...fixture,cita:'AG-2027-01-03-A-0901'})).status,404);
+  assert.equal((await send('registros/editar',{...fixture,cita:nueva,motivo:'imaginar'})).status,400);
+  // Eliminación por cita (tarjeta) o por índice (lista de Configuración): la cita queda sin encuesta.
+  assert.equal((await send('registros/eliminar',{cita:nueva})).status,200);
+  assert.equal((await (await send('agenda/dia',{dia:'2027-01-03'})).json())[0].hecha,false);
+  assert.equal((await send('registros/eliminar',{id:legado.id})).status,200);
+  assert.equal((await send('registros/eliminar',{id:legado.id})).status,404);
+  assert.equal((await send('registros/eliminar',{id:'zz'})).status,400);
+  assert.equal((await send('registros/eliminar',{id:legado.id},'https://example.com')).status,403);
   await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64) where cita_hash=(select min(cita_hash) from public.appgrd_covadonga_agenda where dia_hash=(select dia_hash from public.appgrd_covadonga_agenda group by dia_hash having count(*)>1))");
   assert.equal((await send('agenda/dia',fecha)).status,503);
   // Contenido cifrado intercambiado entre citas con encuesta: el historial no se acepta.
@@ -311,7 +410,16 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
     assert.equal(await result(statement('encuestas',{...encuesta({...fixture,tipo:'asistio',prestacion:'Control',valor:'15000'}),cita:undefined,cita_hash:'b'.repeat(64)})),true);
     assert.equal(await result(statement('agenda/guardar',[{cita_hash:'d'.repeat(64),dia_hash:'d'.repeat(64),cifrado:'A'.repeat(60)}])),1);
     assert.equal(await result(statement('meses',{mes:'2027-03',atendidas:1,nsp:1,anuladas:1})),true);
-    for(const prohibida of ['delete from public.appgrd_covadonga_agenda','update public.appgrd_covadonga_encuestas set mes=mes',
+    // Desde la migración 005 también administra la configuración y corrige o elimina encuestas.
+    assert.equal(await result(statement('catalogo/guardar',{tabla:'especialidades',id:null,nombre:'Rol limitado',activo:true})),'ok');
+    const rol=(await result(statement('catalogo'))).especialidades.find(e=>e.nombre==='Rol limitado');
+    assert.equal(await result(statement('catalogo/guardar',{tabla:'prestaciones',id:null,nombre:'Prueba rol',categoria:'consulta',especialidad_id:rol.id,valor:1000,activo:true})),'ok');
+    assert.equal(await result(statement('catalogo/eliminar',{tabla:'especialidades',id:rol.id})),'en_uso');
+    assert.equal(await result(statement('registros/editar',{...encuesta({...fixture,motivo:'agenda',prestacion:'prueba ROL'}),cita:undefined,cita_hash:'e'.repeat(64)})),true);
+    assert.equal((await result(statement('registros/listar',{mes:fixture.mes}))).find(r=>r.cita_hash==='e'.repeat(64)).categoria,'consulta');
+    assert.equal(await result(statement('registros/eliminar',{cita_hash:'e'.repeat(64)})),true);
+    assert.equal(await result(statement('registros/eliminar',{cita_hash:'e'.repeat(64)})),false);
+    for(const prohibida of ['delete from public.appgrd_covadonga_agenda',
       'update public.appgrd_covadonga_agenda set cifrado=cifrado','delete from public.appgrd_covadonga_meses','select * from public.otra','truncate public.appgrd_covadonga_encuestas'])
       await assert.rejects(db.query(prohibida),/permission denied/,prohibida);
   } finally { await db.exec('reset role'); }

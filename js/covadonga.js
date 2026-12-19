@@ -1,5 +1,7 @@
-import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, analizar, tasas, reincidencia, consolidar, hallazgos, meta, pesos } from './covadonga-datos.js';
+import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, analizar, tasas, reincidencia, consolidar, hallazgos, meta, pesos,
+  categorias, catalogoInicial, editarCatalogo } from './covadonga-datos.js';
 import { agenda } from './covadonga-agenda.js';
+import { configuracion } from './covadonga-config.js';
 
 const $ = id=>document.getElementById(id);
 const html = s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -9,10 +11,13 @@ const num = n=>n===null||n===undefined?'—':n.toLocaleString('es-CL');
 const hoy = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'}), mes = hoy.slice(0,7);
 const nombreMes = m=>{const [y,n]=m.split('-').map(Number);return new Date(y,n-1,1).toLocaleDateString('es-CL',{month:'short',year:'numeric'}).replace('.','');};
 const form=$('encuesta'), field=k=>form.elements.namedItem(k);
+// El formulario se traslada entre tarjetas y puede quedar fuera del documento: referencias directas.
+const botonGuardar=$('guardar'), ayudaCampo=$('prestacion-ayuda'), sugeridas=$('prestaciones');
 const textos={
   agenda:['Agenda del día','Carga los pacientes al iniciar el día, confirma las citas y registra la encuesta de quienes no asisten.'],
   indicadores:['Indicadores del proyecto','Motivos de inasistencia, reincidencia y tasas del período según las encuestas de recepción.'],
-  consolidado:['Consolidado mensual','Indicadores automáticos del mes para decidir: tasas, cupos perdidos, reincidencia y motivo principal.']
+  consolidado:['Consolidado mensual','Indicadores automáticos del mes para decidir: tasas, cupos perdidos, reincidencia y motivo principal.'],
+  configuracion:['Configuración','Especialidades, profesionales, prestaciones con su categoría y valor, y encuestas registradas.']
 };
 const vacios=()=>({encuestas:[],meses:[],citas:[],reincidencia:[]});
 let datos=vacios(), modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false, cargandoPanel=false, clave=false;
@@ -28,6 +33,8 @@ options(field('tipo'),eventos,'Seleccionar evento');
 options($('edad'),edades,'Todas las edades');
 options($('especialidad'),especialidades,'Todas');
 options($('tipo'),Object.fromEntries(Object.entries(eventos).filter(([k])=>k!=='asistio')),'Eventos del proyecto');
+options(field('profesional'),[],'Sin dato');
+options($('profesional-agenda'),[],'Sin asignar');
 $('motivos').innerHTML=Object.entries(motivos).map(([id,[nombre,desc]])=>`<label class="reason"><input type="radio" name="motivo" value="${id}" required><span><b>${nombre}</b><small>${desc}</small></span></label>`).join('');
 $('recuperacion').innerHTML=Object.entries(recuperaciones).map(([id,v])=>`<label><input type="radio" name="recuperacion" value="${id}" ${id==='pendiente'?'checked':''}>${v}</label>`).join('');
 field('mes').defaultValue=mes;
@@ -48,6 +55,7 @@ function ir(id, limpiar=true) {
   panel();
   window.scrollTo(0,0);
   if(id==='agenda') turnos.entrar();
+  if(id==='configuracion') config.mostrar();
 }
 // Al conectarse, la vista de agenda carga el día elegido.
 const alConectar=()=>{if(modo&&vista==='agenda')turnos.entrar();};
@@ -65,12 +73,16 @@ function condicionar() {
   field('otro').required=!$('detalle').hidden;
   if($('detalle').hidden) field('otro').value='';
 }
-form.onchange=condicionar;
+form.onchange=e=>{
+  // La especialidad filtra los profesionales y las prestaciones sugeridas.
+  if(e.target===field('especialidad')){llenar(field('profesional'),profesionalesDe(field('especialidad').value),'Sin dato',false);sugerencias();}
+  condicionar();
+};
 function asociar(r) {
   seleccion=r;
   field('cita').readOnly=field('mes').readOnly=!!r;
 }
-form.onreset=()=>{asociar(null);queueMicrotask(condicionar);};
+form.onreset=()=>{asociar(null);valorAuto=false;botonGuardar.textContent='Guardar encuesta →';queueMicrotask(()=>{condicionar();ayudaPrestacion();});};
 // El formulario de encuesta es único y solo se usa dentro de la tarjeta del paciente.
 const casa=$('registro'), limpiarForm=form.querySelector('[type=reset]');
 limpiarForm.textContent='Cerrar';
@@ -78,14 +90,46 @@ const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
   abrir(r,lugar){
     form.reset();asociar(r);
     field('cita').value=r.cita;field('mes').value=r.dia.slice(0,7);
-    field('especialidad').value=r.especialidad;field('edad').value='Sin dato';
-    if(/^(nsp|no asist)/i.test(r.estado)) field('tipo').value='nsp';
-    else if(/^atendid/i.test(r.estado)) field('tipo').value='asistio';
-    this.mover(lugar);condicionar();
+    // Al editar se cargan los datos guardados; si no, los de la cita y su situación en Medilink.
+    const e=r.hecha?r.encuesta:null;
+    asegurar(field('especialidad'),e?.especialidad||r.especialidad);
+    llenar(field('profesional'),profesionalesDe(field('especialidad').value),'Sin dato',false);
+    asegurar(field('profesional'),e?e.profesional:r.profesional);
+    sugerencias();
+    if(e){
+      field('tipo').value=e.tipo;field('edad').value=e.edad;
+      field('prestacion').value=e.prestacion||'';field('valor').value=e.valor==null?'':e.valor.toLocaleString('es-CL');
+      if(e.motivo)field('motivo').value=e.motivo;
+      field('otro').value=e.otro||'';
+      if(e.recuperacion)field('recuperacion').value=e.recuperacion;
+      botonGuardar.textContent='Guardar cambios →';
+    } else {
+      field('edad').value='Sin dato';
+      if(/^(nsp|no asist)/i.test(r.estado)) field('tipo').value='nsp';
+      else if(/^atendid/i.test(r.estado)) field('tipo').value='asistio';
+    }
+    this.mover(lugar);condicionar();ayudaPrestacion();
   },
   mover(lugar){lugar.append(form);form.classList.add('en-tarjeta');},
-  cerrar(){form.reset();casa.append(form);form.classList.remove('en-tarjeta');}
+  cerrar(){form.reset();casa.append(form);form.classList.remove('en-tarjeta');},
+  eliminar(r){
+    if(!abierta()||!confirm(`¿Eliminar la encuesta de ${r.nombre} (${r.hora})? La cita queda sin encuesta y los indicadores se recalculan.`))return;
+    operar(async()=>{
+      if(modo==='demo')quitarDemo(r.cita);else await api('registros/eliminar',{cita:r.cita});
+      config.invalidar();
+      await turnos.recargar();
+      try{await refrescar();aviso('Encuesta eliminada. Los indicadores se recalcularon.',false,false);}
+      catch{aviso('Encuesta eliminada. Actualiza los indicadores para ver el cambio.',true);}
+    });
+  }
 }});
+// Modo de prueba: quita la encuesta de los datos en memoria y de la cita de prueba.
+function quitarDemo(cita){
+  datos.encuestas=datos.encuestas.filter(r=>r.cita!==cita);
+  datos.reincidencia=datos.reincidencia.filter(e=>e.cita!==cita);
+  const p=turnos.demoCita(cita);
+  if(p)Object.assign(p,{hecha:false,tipo:null,encuesta:null});
+}
 limpiarForm.onclick=e=>{e.preventDefault();turnos.cerrar();};
 function controles() {
   // En el equipo local la app se conecta sola, sin clave. En la app publicada se pide la clave
@@ -100,7 +144,7 @@ function controles() {
   for(const el of document.querySelectorAll('main button, main input, main select, main textarea')) {
     if(el.matches('[name="motivo"][value="confirmo"]')) continue;
     if(el.matches('.persona')) continue;
-    el.disabled=ocupado||(!modo&&!!el.closest('#encuesta,#indicadores,#consolidado'));
+    el.disabled=ocupado||(!modo&&!!el.closest('#encuesta,#indicadores,#consolidado,#configuracion'));
   }
   $('agenda').inert=ocupado;
   turnos.actualizarSeleccion();
@@ -114,7 +158,7 @@ async function api(ruta,body) {
   return d;
 }
 function limpiarPrivado(){
-  modo='';datos=vacios();form.reset();turnos.limpiar();resetFiltros();panel();
+  modo='';datos=vacios();form.reset();turnos.limpiar();resetFiltros();catalogo=catalogoVacio();poblar();config.limpiar();panel();
 }
 async function operar(fn) {
   if(ocupado) return;
@@ -138,25 +182,102 @@ async function operar(fn) {
     } else aviso(e.status?e.message:'No se confirmó la operación. Comprueba la conexión y actualiza los indicadores.',true);
   } finally {ocupado=false;controles();}
 }
-// Valor en pesos con separador de miles mientras se escribe.
-field('valor').addEventListener('input',()=>{const d=field('valor').value.replace(/\D/g,'').replace(/^0+(?=\d)/,'').slice(0,8);field('valor').value=d?Number(d).toLocaleString('es-CL'):'';});
-// Prestaciones ya registradas: se sugieren al escribir y proponen su valor promedio si el valor está vacío.
-let catalogo=new Map();
-field('prestacion').addEventListener('change',()=>{
-  const p=catalogo.get(field('prestacion').value.trim().toLowerCase());
-  if(p?.n&&!field('valor').value){field('valor').value=Math.round(p.suma/p.n).toLocaleString('es-CL');}
-});
-function prestacionesConocidas(){
-  catalogo=new Map();
-  for(const r of datos.encuestas)if(r.prestacion){
-    const k=r.prestacion.toLowerCase(), p=catalogo.get(k)||{nombre:r.prestacion,suma:0,n:0};
-    p.suma+=r.valor||0;p.n+=r.con_valor||0;catalogo.set(k,p);
-  }
-  $('prestaciones').replaceChildren(...[...catalogo.values()].sort((a,b)=>a.nombre.localeCompare(b.nombre,'es')).map(p=>new Option(p.nombre)));
+// Valor en pesos con separador de miles mientras se escribe. valorAuto: lo propuso la prestación elegida.
+let valorAuto=false;
+field('valor').addEventListener('input',()=>{const d=field('valor').value.replace(/\D/g,'').replace(/^0+(?=\d)/,'').slice(0,8);field('valor').value=d?Number(d).toLocaleString('es-CL'):'';valorAuto=false;});
+// Catálogo de Configuración. Sin catálogo (antes de conectar) se usa la lista base de especialidades.
+const catalogoVacio=()=>({especialidades:[],profesionales:[],prestaciones:[]});
+let catalogo=catalogoVacio(), historial=new Map();
+const mismo=(a,b)=>String(a||'').toLowerCase()===String(b||'').toLowerCase();
+const especialidadDe=n=>catalogo.especialidades.find(e=>mismo(e.nombre,n));
+const prestacionDe=n=>catalogo.prestaciones.find(p=>mismo(p.nombre,String(n||'').trim()));
+const ordenar=l=>[...l].sort((a,b)=>a.localeCompare(b,'es'));
+function nombresEspecialidad(){
+  if(!catalogo.especialidades.length)return especialidades;
+  return [...ordenar(catalogo.especialidades.filter(e=>e.activo&&e.nombre!=='Sin dato').map(e=>e.nombre)),'Sin dato'];
 }
+// Profesionales activos de la especialidad; con «Sin dato» o una especialidad fuera del catálogo, todos.
+function profesionalesDe(especialidad){
+  const e=especialidadDe(especialidad);
+  return ordenar(catalogo.profesionales.filter(p=>p.activo&&(!e||p.especialidad_id===e.id)).map(p=>p.nombre));
+}
+// Opciones que conservan lo elegido. Con conservar, un valor fuera de la lista se mantiene (encuestas anteriores).
+function llenar(sel,items,placeholder,conservar=true){
+  const v=sel.value;
+  options(sel,items,placeholder);
+  if(v&&conservar&&![...sel.options].some(o=>o.value===v))sel.add(new Option(v,v));
+  sel.value=[...sel.options].some(o=>o.value===v)?v:'';
+}
+function asegurar(sel,v){if(v&&![...sel.options].some(o=>o.value===v))sel.add(new Option(v,v));sel.value=v||'';}
+function poblar(){
+  llenar(field('especialidad'),nombresEspecialidad(),'Seleccionar');
+  llenar($('especialidad-agenda'),nombresEspecialidad(),'Seleccionar');
+  // Indicadores: especialidades del catálogo y de las encuestas ya registradas.
+  llenar($('especialidad'),ordenar([...new Set([...(catalogo.especialidades.length?catalogo.especialidades.map(e=>e.nombre):especialidades),
+    ...datos.encuestas.map(r=>r.especialidad)])]),'Todas');
+  llenar($('profesional-agenda'),profesionalesDe($('especialidad-agenda').value),'Sin asignar');
+  llenar(field('profesional'),profesionalesDe(field('especialidad').value),'Sin dato');
+  sugerencias();
+}
+// Prestaciones de la especialidad elegida (y las generales), más las registradas antes fuera del catálogo.
+function sugerencias(){
+  historial=new Map();
+  for(const r of datos.encuestas)if(r.prestacion){
+    const k=r.prestacion.toLowerCase(), p=historial.get(k)||{nombre:r.prestacion,suma:0,n:0};
+    p.suma+=r.valor||0;p.n+=r.con_valor||0;historial.set(k,p);
+  }
+  const e=especialidadDe(field('especialidad').value);
+  const propias=catalogo.prestaciones.filter(p=>p.activo&&(p.especialidad_id===null||!e||p.especialidad_id===e.id));
+  const otras=[...historial.values()].filter(h=>!prestacionDe(h.nombre));
+  sugeridas.replaceChildren(...[...propias.map(p=>[p.nombre,categorias[p.categoria]+(p.valor===null?'':' · '+pesos(p.valor))]),
+    ...otras.map(h=>[h.nombre,'Registrada antes'])].sort((a,b)=>a[0].localeCompare(b[0],'es'))
+    .map(([value,label])=>Object.assign(document.createElement('option'),{value,label})));
+}
+function ayudaPrestacion(){
+  const v=field('prestacion').value.trim(), p=prestacionDe(v);
+  ayudaCampo.textContent=!v?'':p?categorias[p.categoria]+(p.valor===null?' · sin valor en Configuración':' · valor de Configuración '+pesos(p.valor))
+    :'No está en Configuración: se guarda sin categoría.';
+}
+// Al elegir una prestación se propone su valor: el de Configuración o, si no lo tiene, el promedio registrado.
+field('prestacion').addEventListener('input',ayudaPrestacion);
+field('prestacion').addEventListener('change',()=>{
+  const v=field('prestacion').value.trim(), p=prestacionDe(v), h=historial.get(v.toLowerCase());
+  const sugerido=p?.valor??(h?.n?Math.round(h.suma/h.n):null);
+  if(sugerido!==null&&(!field('valor').value||valorAuto)){field('valor').value=sugerido.toLocaleString('es-CL');valorAuto=true;}
+  ayudaPrestacion();
+});
+$('especialidad-agenda').addEventListener('change',()=>llenar($('profesional-agenda'),profesionalesDe($('especialidad-agenda').value),'Sin asignar',false));
+// Elegir el profesional fija la especialidad de la agenda si aún no coincide.
+$('profesional-agenda').addEventListener('change',()=>{
+  const p=catalogo.profesionales.find(p=>p.nombre===$('profesional-agenda').value), e=p&&catalogo.especialidades.find(e=>e.id===p.especialidad_id);
+  if(e&&$('especialidad-agenda').value!==e.nombre)asegurar($('especialidad-agenda'),e.nombre);
+});
+function usarCatalogo(c){
+  catalogo=c&&Array.isArray(c.especialidades)?c:catalogoVacio();
+  poblar();config.render();
+}
+async function cambiarCatalogo(accion,tabla,item){
+  usarCatalogo(modo==='demo'?editarCatalogo(catalogo,accion,tabla,item):await api('catalogo/'+accion,{tabla,...item}));
+}
+const config=configuracion({leer:()=>catalogo,cambiar:cambiarCatalogo,operar,avisar:aviso,registros:{
+  meses:()=>[...new Set([mes,...datos.encuestas.map(r=>r.mes)])].sort().reverse(),
+  async listar(m){
+    if(!abierta())return [];
+    if(modo!=='demo')return api('registros/listar',{mes:m});
+    // Modo de prueba: solo las encuestas registradas en esta pestaña, con su cita de prueba.
+    return datos.encuestas.filter(r=>r.cita&&r.mes===m).map(r=>{const c=turnos.demoCita(r.cita);
+      return {...r,id:r.cita,dia:c?.dia??null,hora:c?.hora??null,nombre:c?.nombre??null,box:c?.box??null};});
+  },
+  async eliminar(r){
+    if(modo==='demo')quitarDemo(r.cita);else await api('registros/eliminar',{id:r.id});
+    turnos.invalidar();
+    try{await refrescar();}catch{}
+  },
+  editar(r){turnos.editar(r.dia,r.cita);ir('agenda');}
+}});
 function actualizar(data){
   datos={...vacios(),...data};
-  prestacionesConocidas();
+  if(data.catalogo)usarCatalogo(data.catalogo);else poblar();
   const k=$('periodo').value, c=$('mes-consolidado').value;
   const meses=[...new Set([...datos.encuestas,...datos.citas].map(r=>r.mes))].sort().reverse();
   options($('periodo'),meses,'Todos los meses');
@@ -194,13 +315,18 @@ $('ingreso').onsubmit=e=>{
 $('demo').onclick=()=>{
   modo='demo';
   const [y,m]=mes.split('-').map(Number), previo=new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7);
-  const prestaciones=[['Consulta de especialidad',32000],['Consulta medicina general',18000],['Ecografía',45000],['Control kinesiología',15000]];
+  // Catálogo base con valores y profesionales ficticios.
+  const prestaciones=[['Consulta cardiología',32000],['Consulta medicina general',18000],['Ecografía abdominal',45000],['Sesión de kinesiología',15000]];
+  const profesionales=[['Dra. Ana Ejemplo','Cardiología'],['Dr. Pablo Prueba','Medicina general'],['Dra. Carla Muestra','Radiología'],['Klgo. Tomás Demo','Kinesiología']];
+  usarCatalogo(catalogoInicial(Object.fromEntries(prestaciones),profesionales));
+  const categoria=n=>prestacionDe(n)?.categoria||null;
   const ejemplo=(periodo,escala)=>[...Object.keys(motivos).map((motivo,i)=>{
-    const n=Math.round([16,12,10,7,6,5,4,3,2,1][i]*escala), [prestacion,precio]=prestaciones[i%4], conValor=i<8?n:0;
-    return {mes:periodo,tipo:i===7||i%2===0?'nsp':'tardia',edad:edades[i%6],especialidad:especialidades[[9,16,20,0][i%4]],motivo,
-      recuperacion:['pendiente','si','no'][i%3],prestacion,valor:conValor*precio,con_valor:conValor,n};
+    const n=Math.round([16,12,10,7,6,5,4,3,2,1][i]*escala), [prestacion,precio]=prestaciones[i%4], [profesional,especialidad]=profesionales[i%4], conValor=i<8?n:0;
+    return {mes:periodo,tipo:i===7||i%2===0?'nsp':'tardia',edad:edades[i%6],especialidad,motivo,
+      recuperacion:['pendiente','si','no'][i%3],prestacion,categoria:categoria(prestacion),profesional,valor:conValor*precio,con_valor:conValor,n};
   }),...prestaciones.map(([prestacion,precio],i)=>{const n=Math.round([40,25,12,18][i]*escala);
-    return {mes:periodo,tipo:'asistio',edad:'Sin dato',especialidad:especialidades[[0,9,19,7][i]],motivo:null,recuperacion:null,prestacion,valor:n*precio,con_valor:n,n};})].filter(r=>r.n);
+    return {mes:periodo,tipo:'asistio',edad:'Sin dato',especialidad:profesionales[i][1],motivo:null,recuperacion:null,prestacion,categoria:categoria(prestacion),
+      profesional:profesionales[i][0],valor:n*precio,con_valor:n,n};})].filter(r=>r.n);
   // Seis pacientes faltan dos veces este mes y once ya habían faltado el mes anterior.
   const eventosPrueba=[...Array.from({length:66},(_,i)=>({p:i<60?i+1:i-59,mes,tipo:'nsp'})),
     ...Array.from({length:52},(_,i)=>({p:i<11?50+i:200+i,mes:previo,tipo:'nsp'}))];
@@ -213,19 +339,25 @@ form.onsubmit=e=>{
   if(!seleccion) return aviso('Despliega la tarjeta de un paciente en Agenda para registrar su encuesta.',true);
   let row;
   try {row=encuesta(Object.fromEntries(new FormData(form)));}catch(err){return aviso(err.message,true);}
-  // La tarjeta muestra el resultado sin mover la página.
-  const paciente=seleccion;
+  // La tarjeta muestra el resultado sin mover la página. Si la cita ya tenía encuesta, se corrige esa.
+  const paciente=seleccion, edicion=paciente.hecha, categoria=prestacionDe(row.prestacion)?.categoria||null;
+  const guardado={...row,categoria};delete guardado.cita;delete guardado.mes;
   let guardada=false;
   operar(async()=>{
     if(modo==='demo'){
-      if(datos.encuestas.some(r=>r.cita===row.cita)) return aviso('Esta cita ya tiene una encuesta.',true);
-      datos.encuestas.push({...row,n:1,con_valor:row.valor===null?0:1});
-      datos.reincidencia.push({p:'prueba:'+(paciente.rut||paciente.nombre),mes:row.mes,tipo:row.tipo});
-    } else await api('encuestas',row);
+      const previa=datos.encuestas.find(r=>r.cita===row.cita), evento=datos.reincidencia.find(e=>e.cita===row.cita);
+      if(previa&&!edicion) return aviso('Esta cita ya tiene una encuesta.',true);
+      if(previa)Object.assign(previa,{...row,categoria,con_valor:row.valor===null?0:1});
+      else datos.encuestas.push({...row,categoria,n:1,con_valor:row.valor===null?0:1});
+      if(evento)evento.tipo=row.tipo;
+      else datos.reincidencia.push({p:'prueba:'+(paciente.rut||paciente.nombre),mes:row.mes,tipo:row.tipo,cita:row.cita});
+    } else await api(edicion?'registros/editar':'encuestas',row);
     guardada=true;
-    turnos.marcar(paciente,row.tipo);
+    turnos.marcar(paciente,guardado);
     form.reset();
-    try {await refrescar();aviso(modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.',false,false);}
+    // Una corrección puede cambiar las faltas previas de otras citas del paciente.
+    if(edicion){config.invalidar();try{await turnos.recargar();}catch{}}
+    try {await refrescar();aviso(edicion?'Cambios guardados. Los indicadores se recalcularon.':modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.',false,false);}
     catch{aviso('Encuesta guardada. Actualiza los indicadores para ver el cambio.',true);}
   }).then(()=>{if(guardada)turnos.enfocar();});
 };
@@ -251,7 +383,7 @@ function esqueletoPanel(){
   $('resumen').innerHTML=tilesEsq(5);$('tasas').innerHTML=tilesEsq(4);$('kpis').innerHTML=tilesEsq(10,'kpis');
   $('base').textContent='Cargando indicadores…';
   $('pareto').innerHTML=$('tendencia').innerHTML=graficoEsq();
-  $('por-edad').innerHTML=$('por-especialidad').innerHTML=$('evolucion').innerHTML=$('prestaciones-mes').innerHTML=lineasEsq(5);
+  $('por-edad').innerHTML=$('por-especialidad').innerHTML=$('evolucion').innerHTML=$('prestaciones-mes').innerHTML=$('categorias-mes').innerHTML=$('profesionales-mes').innerHTML=lineasEsq(5);
   $('hallazgos').innerHTML=Array.from({length:4},(_,i)=>`<li class="esq-item" aria-hidden="true">${esq(i%2?'media':'larga')}</li>`).join('');
 }
 function panel(){
@@ -282,7 +414,7 @@ function consolidado(filas){
   const i=filas.findIndex(m=>m.mes===$('mes-consolidado').value), m=filas[i], p=i>0?filas[i-1]:null;
   if(!m){
     $('kpis').innerHTML='<p class="empty">Aún no hay citas ni encuestas para consolidar. Carga la agenda del día y registra la encuesta de quienes no asisten.</p>';
-    $('hallazgos').replaceChildren();$('tendencia').innerHTML=$('evolucion').innerHTML=$('prestaciones-mes').innerHTML='';
+    $('hallazgos').replaceChildren();$('tendencia').innerHTML=$('evolucion').innerHTML=$('prestaciones-mes').innerHTML=$('categorias-mes').innerHTML=$('profesionales-mes').innerHTML='';
     return;
   }
   const ant=k=>p&&{mes:p.mes,valor:p[k]};
@@ -301,9 +433,14 @@ function consolidado(filas){
   }</div>`;
   $('hallazgos').replaceChildren(...hallazgos(m,p).map(t=>Object.assign(document.createElement('li'),{textContent:t})));
   tendencia(filas.slice(-12),m.mes);
-  $('prestaciones-mes').innerHTML=m.prestaciones.length?tabla(['Prestación','Asistió','Faltas','Valor atendido','Valor perdido'],
-    m.prestaciones.map(p=>[html(p.nombre),num(p.asistio),num(p.faltas),pesos(p.valorAtendido),pesos(p.valorPerdido)]))
-    :'<p class="empty">Aún no hay prestaciones registradas este mes. Agrega la prestación y su valor al completar la encuesta.</p>';
+  // Prestación con su categoría (etiqueta con texto), y los mismos totales por categoría y por profesional.
+  const grupos=(rows,primera,nombre=p=>html(p.nombre))=>tabla([primera,'Asistió','Faltas','Valor atendido','Valor perdido'],
+    rows.map(p=>[nombre(p),num(p.asistio),num(p.faltas),pesos(p.valorAtendido),pesos(p.valorPerdido)]));
+  const sinPrestaciones='<p class="empty">Aún no hay prestaciones registradas este mes. Agrega la prestación y su valor al completar la encuesta.</p>';
+  $('prestaciones-mes').innerHTML=m.prestaciones.length?grupos(m.prestaciones,'Prestación',p=>`${html(p.nombre)} <span class="etiqueta ${p.categoria||'sin'}">${p.categoria?categorias[p.categoria]:'Sin categoría'}</span>`):sinPrestaciones;
+  $('categorias-mes').innerHTML=m.categorias.length?grupos(m.categorias,'Categoría'):sinPrestaciones;
+  $('profesionales-mes').innerHTML=m.profesionales.length?grupos(m.profesionales,'Profesional')
+    :'<p class="empty">Aún no hay encuestas con profesional este mes. Elígelo en la agenda del día o en la encuesta.</p>';
   $('evolucion').innerHTML=tabla(['Mes','Citas','Atendidas','NSP','Anul. &lt;24 h','% NSP','% combinada','Cupos perdidos','Valor perdido','Reincidentes'],
     [...filas].reverse().map(r=>[`<button class="plain" data-mes="${html(r.mes)}"${r.mes===m.mes?' aria-current="true"':''}>${html(nombreMes(r.mes))}</button>`,
       num(r.agendadas),num(r.atendidas),r.nsp,r.tardias,pct1(r.nspPct),pct1(r.combinada),r.perdidos,pesos(r.valorPerdido),r.reincidentes]));
@@ -375,8 +512,10 @@ $('exportar').onclick=()=>{
     ...['edades','especialidades'].flatMap(k=>[[k,'NSP','Anulaciones'],...a[k].map(r=>[r.nombre,r.nsp,r.anuladas])]),
     ['Consolidado (solo filtro de mes)','Citas','Atendidas (estimadas)','Asistencias registradas','NSP','Anuladas <24 h o posteriores','Tasa NSP','Combinada','Cupos perdidos','Valor perdido','Valor atendido','Reincidentes'],
     ...filas.map(r=>[r.mes,r.agendadas,r.atendidas??'—',r.asistencias,r.nsp,r.tardias,pct(r.nspPct),pct(r.combinada),r.perdidos,r.valorPerdido,r.valorAtendido,r.reincidentes]),
-    ['Prestación (solo filtro de mes)','Mes','Asistió','Faltas','Valor atendido','Valor perdido'],
-    ...filas.flatMap(r=>r.prestaciones.map(p=>[p.nombre,r.mes,p.asistio,p.faltas,p.valorAtendido,p.valorPerdido]))];
+    ['Prestación (solo filtro de mes)','Categoría','Mes','Asistió','Faltas','Valor atendido','Valor perdido'],
+    ...filas.flatMap(r=>r.prestaciones.map(p=>[p.nombre,p.categoria?categorias[p.categoria]:'Sin categoría',r.mes,p.asistio,p.faltas,p.valorAtendido,p.valorPerdido])),
+    ['Profesional (solo filtro de mes)','Mes','Asistió','Faltas','Valor atendido','Valor perdido'],
+    ...filas.flatMap(r=>r.profesionales.map(p=>[p.nombre,r.mes,p.asistio,p.faltas,p.valorAtendido,p.valorPerdido]))];
   const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/^[\s=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n');
   const aTag=document.createElement('a');aTag.download=`covadonga-${modo}-${f.mes||'periodo'}.csv`;
   aTag.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));aTag.click();setTimeout(()=>URL.revokeObjectURL(aTag.href),5000);

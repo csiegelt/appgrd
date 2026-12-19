@@ -13,6 +13,39 @@ export const especialidades = [
   'Otorrinolaringología', 'Pediatría', 'Psicología', 'Psiquiatría', 'Radiología',
   'Traumatología', 'Urología', 'Otra especialidad', 'Sin dato'
 ];
+// Configuración: categorías de prestación y formatos de nombre (sin números ni datos personales
+// en especialidades y profesionales). Las encuestas guardan el nombre vigente al registrarlas.
+export const categorias = { consulta: 'Consulta', procedimiento: 'Procedimiento', examen: 'Examen' };
+export const nombreEspecialidad = /^[\p{L}][\p{L} .,'()/-]{1,47}$/u;
+export const nombreProfesional = /^[\p{L}][\p{L} .'-]{2,79}$/u;
+export const nombrePrestacion = /^[\p{L}\p{N}][\p{L}\p{N} .,'()/+-]{1,59}$/u;
+// Prestaciones base de la migración 005 (sin valor: cada centro fija el suyo en Configuración).
+export const prestacionesBase = [
+  ['Consulta medicina general', 'consulta', 'Medicina general'], ['Consulta medicina familiar', 'consulta', 'Medicina familiar'],
+  ['Consulta medicina interna', 'consulta', 'Medicina interna'], ['Consulta cardiología', 'consulta', 'Cardiología'],
+  ['Consulta cirugía general', 'consulta', 'Cirugía general'], ['Consulta dermatología', 'consulta', 'Dermatología'],
+  ['Consulta endocrinología', 'consulta', 'Endocrinología'], ['Consulta gastroenterología', 'consulta', 'Gastroenterología'],
+  ['Consulta ginecología', 'consulta', 'Ginecología'], ['Consulta neurología', 'consulta', 'Neurología'],
+  ['Consulta nutricionista', 'consulta', 'Nutrición'], ['Consulta odontológica', 'consulta', 'Odontología'],
+  ['Consulta oftalmología', 'consulta', 'Oftalmología'], ['Consulta otorrinolaringología', 'consulta', 'Otorrinolaringología'],
+  ['Consulta pediatría', 'consulta', 'Pediatría'], ['Consulta psicología', 'consulta', 'Psicología'],
+  ['Consulta psiquiatría', 'consulta', 'Psiquiatría'], ['Consulta traumatología', 'consulta', 'Traumatología'],
+  ['Consulta urología', 'consulta', 'Urología'], ['Evaluación fonoaudiológica', 'consulta', 'Fonoaudiología'],
+  ['Control médico', 'consulta', null],
+  ['Sesión de kinesiología', 'procedimiento', 'Kinesiología'], ['Curación simple', 'procedimiento', null],
+  ['Inyección intramuscular', 'procedimiento', null], ['Infiltración articular', 'procedimiento', 'Traumatología'],
+  ['Biopsia de piel', 'procedimiento', 'Dermatología'], ['Lavado de oídos', 'procedimiento', 'Otorrinolaringología'],
+  ['Limpieza dental', 'procedimiento', 'Odontología'], ['Inserción de DIU', 'procedimiento', 'Ginecología'],
+  ['Endoscopía digestiva alta', 'procedimiento', 'Gastroenterología'],
+  ['Electrocardiograma', 'examen', 'Cardiología'], ['Ecocardiograma', 'examen', 'Cardiología'],
+  ['Holter de ritmo 24 h', 'examen', 'Cardiología'], ['Holter de presión arterial', 'examen', 'Cardiología'],
+  ['Test de esfuerzo', 'examen', 'Cardiología'], ['Ecografía abdominal', 'examen', 'Radiología'],
+  ['Ecografía ginecológica', 'examen', 'Ginecología'], ['Radiografía de tórax', 'examen', 'Radiología'],
+  ['Mamografía', 'examen', 'Radiología'], ['Toma de muestras de laboratorio', 'examen', null],
+  ['Espirometría', 'examen', 'Medicina interna'], ['Audiometría', 'examen', 'Fonoaudiología'],
+  ['Fondo de ojo', 'examen', 'Oftalmología'], ['Papanicolaou (PAP)', 'examen', 'Ginecología'],
+  ['Electroencefalograma', 'examen', 'Neurología']
+];
 export const motivos = {
   contacto: ['Teléfono erróneo o sin contacto', 'La ficha está incompleta o el número no existe.'],
   no_contesta: ['No contesta el llamado', 'Se llamó y ninguna llamada fue contestada.'],
@@ -30,31 +63,94 @@ export const sinRespuesta = ['no_contesta', 'rechaza'];
 export const mesValido = v => typeof v === 'string' && /^20\d\d-(0[1-9]|1[0-2])$/.test(v);
 const codigo = (map, k) => typeof k === 'string' && Object.hasOwn(map, k);
 const texto = s => typeof s === 'string' ? s.trim().replace(/\s+/g, ' ') : '';
+// Valor en pesos: vacío (null) o entero de hasta 8 dígitos; acepta $, puntos y espacios.
+export function valorPesos(v) {
+  const bruto = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.replace(/[$.\s]/g, '') : v == null ? '' : null;
+  if (bruto === null || (bruto !== '' && !/^\d{1,8}$/.test(bruto))) throw Error('Ingresa el valor en pesos, solo números.');
+  return bruto === '' ? null : Number(bruto);
+}
 
 export function encuesta(d) {
   const { mes, tipo, edad, especialidad } = d;
   const cita = texto(d.cita).toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(cita)) throw Error('Revisa el código de la cita. Usa letras, números, guion o guion bajo.');
-  if (!mesValido(mes) || !codigo(eventos, tipo) || !edades.includes(edad) || !especialidades.includes(especialidad))
+  if (!mesValido(mes) || !codigo(eventos, tipo) || !edades.includes(edad) || typeof especialidad !== 'string' || !nombreEspecialidad.test(especialidad))
     throw Error('Completa el mes, el evento, el tramo de edad y la especialidad.');
+  if (d.profesional != null && typeof d.profesional !== 'string') throw Error('Elige el profesional de la lista.');
+  const profesional = texto(d.profesional) || null;
+  if (profesional && !nombreProfesional.test(profesional)) throw Error('Revisa el nombre del profesional.');
   // Prestación y valor en pesos: opcionales, para cualquier estado. El valor necesita la prestación.
   if (d.prestacion != null && typeof d.prestacion !== 'string') throw Error('Escribe la prestación como texto.');
   const prestacion = texto(d.prestacion) || null;
-  if (prestacion && !/^[\p{L}\p{N}][\p{L}\p{N} .,'()/+-]{1,59}$/u.test(prestacion))
+  if (prestacion && !nombrePrestacion.test(prestacion))
     throw Error('Escribe la prestación con 2 a 60 caracteres, sin datos del paciente.');
-  const bruto = typeof d.valor === 'number' ? String(d.valor) : typeof d.valor === 'string' ? d.valor.replace(/[$.\s]/g, '') : d.valor == null ? '' : null;
-  if (bruto === null || (bruto !== '' && !/^\d{1,8}$/.test(bruto))) throw Error('Ingresa el valor en pesos, solo números.');
-  const valor = bruto === '' ? null : Number(bruto);
+  const valor = valorPesos(d.valor);
   if (valor !== null && !prestacion) throw Error('Indica la prestación a la que corresponde el valor.');
   // Si asistió no hay motivo ni cupo que recuperar.
-  if (tipo === 'asistio') return { cita, mes, tipo, edad, especialidad, motivo:null, otro:null, recuperacion:null, prestacion, valor };
+  if (tipo === 'asistio') return { cita, mes, tipo, edad, especialidad, motivo:null, otro:null, recuperacion:null, prestacion, valor, profesional };
   const { motivo, recuperacion } = d;
   if (!codigo(motivos, motivo) || (motivo === 'confirmo' && tipo !== 'nsp')) throw Error('Selecciona un motivo válido para el evento.');
   if (!codigo(recuperaciones, recuperacion)) throw Error('Indica si se verificó la recuperación del cupo.');
   const otro = motivo === 'otro' ? texto(d.otro) : null;
   if (motivo === 'otro' && (!/^[\p{L}][\p{L} ,'-]{2,79}$/u.test(otro) || typeof d.otro !== 'string'))
     throw Error('Escribe una categoría de 3 a 80 caracteres sin números, datos clínicos ni identificadores.');
-  return { cita, mes, tipo, edad, especialidad, motivo, otro, recuperacion, prestacion, valor };
+  return { cita, mes, tipo, edad, especialidad, motivo, otro, recuperacion, prestacion, valor, profesional };
+}
+
+// Registros de Configuración. Se valida igual en el navegador, en el modo de prueba y en el servidor.
+export const tablasCatalogo = { especialidades: 'especialidad', profesionales: 'profesional', prestaciones: 'prestación' };
+export function idCatalogo(v) {
+  const id = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : NaN;
+  if (!Number.isSafeInteger(id) || id < 1) throw Error('El registro no es válido. Actualiza la configuración.');
+  return id;
+}
+export function itemCatalogo(tabla, d = {}) {
+  if (!codigo(tablasCatalogo, tabla)) throw Error('Sección de configuración no válida.');
+  const id = d.id == null || d.id === '' ? null : idCatalogo(d.id);
+  const nombre = texto(d.nombre), activo = d.activo !== false;
+  if (tabla === 'especialidades') {
+    if (!nombreEspecialidad.test(nombre)) throw Error('Escribe la especialidad con 2 a 48 letras, sin números.');
+    return { id, nombre, activo };
+  }
+  const especialidad_id = d.especialidad_id == null || d.especialidad_id === '' ? null : idCatalogo(d.especialidad_id);
+  if (tabla === 'profesionales') {
+    if (!nombreProfesional.test(nombre)) throw Error('Escribe el nombre del profesional con 3 a 80 letras, sin números.');
+    if (especialidad_id === null) throw Error('Elige la especialidad del profesional.');
+    return { id, nombre, especialidad_id, activo };
+  }
+  if (!nombrePrestacion.test(nombre)) throw Error('Escribe la prestación con 2 a 60 caracteres, sin datos del paciente.');
+  if (!codigo(categorias, d.categoria)) throw Error('Elige la categoría: consulta, procedimiento o examen.');
+  return { id, nombre, categoria: d.categoria, especialidad_id, valor: valorPesos(d.valor), activo };
+}
+export const mensajesCatalogo = {
+  duplicado: 'Ya existe un registro con ese nombre.',
+  referencia: 'La especialidad elegida ya no existe. Actualiza la configuración.',
+  no_existe: 'El registro ya no existe. Actualiza la configuración.',
+  en_uso: 'La especialidad tiene profesionales o prestaciones asociadas: desactívala o reasígnalos antes de eliminarla.'
+};
+const fallo = k => Object.assign(Error(mensajesCatalogo[k]), { status: k === 'no_existe' ? 404 : 409, motivo: k });
+// Mismas reglas que la base (nombre único sin distinguir mayúsculas, especialidad existente y en uso)
+// para el modo de prueba, que trabaja en memoria.
+export function editarCatalogo(c, accion, tabla, item) {
+  const lista = c[tabla], igual = (a, b) => a.toLowerCase() === b.toLowerCase();
+  if (accion === 'eliminar') {
+    if (!lista.some(x => x.id === item.id)) throw fallo('no_existe');
+    if (tabla === 'especialidades' && [...c.profesionales, ...c.prestaciones].some(x => x.especialidad_id === item.id)) throw fallo('en_uso');
+    return { ...c, [tabla]: lista.filter(x => x.id !== item.id) };
+  }
+  if (lista.some(x => x.id !== item.id && igual(x.nombre, item.nombre))) throw fallo('duplicado');
+  if (item.especialidad_id != null && !c.especialidades.some(e => e.id === item.especialidad_id)) throw fallo('referencia');
+  if (item.id === null) return { ...c, [tabla]: [...lista, { ...item, id: Math.max(0, ...lista.map(x => x.id)) + 1 }] };
+  if (!lista.some(x => x.id === item.id)) throw fallo('no_existe');
+  return { ...c, [tabla]: lista.map(x => x.id === item.id ? { ...item } : x) };
+}
+// Catálogo del modo de prueba: especialidades y prestaciones base, con los valores y profesionales indicados.
+export function catalogoInicial(valores = {}, profesionales = []) {
+  const esp = especialidades.filter(e => e !== 'Sin dato').map((nombre, i) => ({ id: i + 1, nombre, activo: true }));
+  const id = n => esp.find(e => e.nombre === n)?.id ?? null;
+  return { especialidades: esp,
+    profesionales: profesionales.map(([nombre, e], i) => ({ id: i + 1, nombre, especialidad_id: id(e), activo: true })),
+    prestaciones: prestacionesBase.map(([nombre, categoria, e], i) => ({ id: i + 1, nombre, categoria, especialidad_id: id(e), valor: valores[nombre] ?? null, activo: true })) };
 }
 
 export function cierre(d) {
@@ -145,18 +241,30 @@ export function consolidar(encuestas = [], citas = [], eventosPaciente = []) {
     // Valor perdido: faltas cuyo cupo no se recuperó. Las faltas sin valor registrado se informan aparte.
     const valorPerdido = pesos(r => esFalta(r.tipo) && r.recuperacion !== 'si'), valorAtendido = pesos(r => r.tipo === 'asistio');
     const sinValor = faltas - conValor(r => esFalta(r.tipo));
-    const porPrestacion = new Map();
-    for (const r of del.filter(r => r.prestacion && (esFalta(r.tipo) || r.tipo === 'asistio'))) {
-      const p = porPrestacion.get(r.prestacion) || { nombre: r.prestacion, asistio: 0, faltas: 0, valorAtendido: 0, valorPerdido: 0 };
-      if (r.tipo === 'asistio') { p.asistio += r.n; p.valorAtendido += r.valor || 0; }
-      else { p.faltas += r.n; if (r.recuperacion !== 'si') p.valorPerdido += r.valor || 0; }
-      porPrestacion.set(r.prestacion, p);
-    }
-    const prestaciones = [...porPrestacion.values()].sort((a, b) => b.valorPerdido - a.valorPerdido || b.faltas - a.faltas || a.nombre.localeCompare(b.nombre, 'es'));
+    // Asistencias, faltas y valor por prestación, por categoría y por profesional.
+    const agrupar = clave => {
+      const grupos = new Map();
+      for (const r of del.filter(r => esFalta(r.tipo) || r.tipo === 'asistio')) {
+        const k = clave(r);
+        if (k === null) continue;
+        const g = grupos.get(k) || { nombre: k, asistio: 0, faltas: 0, valorAtendido: 0, valorPerdido: 0 };
+        if (r.tipo === 'asistio') { g.asistio += r.n; g.valorAtendido += r.valor || 0; }
+        else { g.faltas += r.n; if (r.recuperacion !== 'si') g.valorPerdido += r.valor || 0; }
+        grupos.set(k, g);
+      }
+      return [...grupos.values()];
+    };
+    const orden = (a, b) => b.valorPerdido - a.valorPerdido || b.faltas - a.faltas || a.nombre.localeCompare(b.nombre, 'es');
+    const prestaciones = agrupar(r => r.prestacion || null).map(p => ({ ...p,
+      categoria: del.find(r => r.prestacion === p.nombre && r.categoria)?.categoria || null })).sort(orden);
+    const etiquetas = [...Object.values(categorias), 'Sin categoría'];
+    const porCategoria = agrupar(r => r.prestacion ? categorias[r.categoria] || 'Sin categoría' : null)
+      .sort((a, b) => etiquetas.indexOf(a.nombre) - etiquetas.indexOf(b.nombre));
+    const profesionales = agrupar(r => r.profesional || null).sort(orden);
     const a = analizar(encuestas, { mes });
     const r = reincidencia(eventosPaciente, mes);
     return { mes, agendadas, completa, atendidas, nsp, tardias, anticipadas, faltas, asistencias, recuperados, verificados,
-      valorPerdido, valorAtendido, sinValor, prestaciones,
+      valorPerdido, valorAtendido, sinValor, prestaciones, categorias: porCategoria, profesionales,
       perdidos: faltas - recuperados, recuperadosPct: porcentaje(recuperados, faltas), contacto: porcentaje(contactadas, faltas),
       nspPct: t.nspPct, combinada: t.combinada, motivo: a.pareto[0] || null,
       pacientes: r.pacientes, reincidentes: r.reincidentes, reincidenciaPct: r.pct, concentracion: r.concentracion };
@@ -199,6 +307,8 @@ export function hallazgos(m, previo) {
     const top = m.prestaciones.find(p => p.valorPerdido);
     out.push(`Las faltas sin recuperar suman ${pesos(m.valorPerdido)}${top ? `; la mayor parte en «${top.nombre}» (${pesos(top.valorPerdido)})` : ''}.` +
       (m.sinValor ? ` ${m.sinValor} ${m.sinValor === 1 ? 'falta no tiene' : 'faltas no tienen'} valor registrado.` : ''));
+    const conPerdida = m.categorias.filter(c => c.valorPerdido).sort((a, b) => b.valorPerdido - a.valorPerdido);
+    if (conPerdida.length > 1) out.push(`Por categoría, «${conPerdida[0].nombre}» concentra el ${fmt(100 * conPerdida[0].valorPerdido / m.valorPerdido)} % del valor perdido.`);
   } else if (m.faltas && m.sinValor === m.faltas) out.push('Registra la prestación y su valor en las encuestas para estimar el dinero perdido por las faltas.');
   if (m.faltas && m.verificados) out.push(`Se recuperó el ${fmt(m.recuperadosPct)} % de los cupos perdidos (${m.recuperados} de ${m.faltas}).`);
   else if (m.faltas) out.push('Falta verificar si se ocuparon los cupos: marca «Sí, se ocupó» o «No se ocupó» en cada encuesta.');

@@ -1,7 +1,7 @@
 *{box-sizing:border-box}
 :root{font:15px/1.48 "Segoe UI",system-ui,sans-serif;color:#183544;background:#f3f7f7;--teal:#086e68;--ink:#102e3e;--line:#d8e3e5;--muted:#526c77}
 body,p,h1,h2,h3{margin:0}
-[hidden],:empty:is(#mensaje,#criterio,#ocr){display:none!important}
+[hidden],:empty:is(#mensaje,#criterio,#ocr,#prestacion-ayuda){display:none!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .wrap{width:min(1190px,94%);margin:auto}
 header{background:white;border-bottom:1px solid var(--line)}
@@ -137,7 +137,7 @@ details{margin-top:5px;overflow-wrap:anywhere}
 .flujo strong{display:block;color:var(--ink);font-size:14px;margin-bottom:2px}
 .ingreso,.pacientes{margin-top:18px}
 .ingreso #nuevo{margin:0}
-.dia-agenda{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr) auto;align-items:end;gap:12px;padding:15px;margin-bottom:18px}
+.dia-agenda{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,1.3fr) minmax(0,1.3fr) auto;align-items:end;gap:12px;padding:15px;margin-bottom:18px}
 #nuevo .actions{margin:17px 0 0}
 #lista details a{color:var(--teal);font-weight:600}
 @media(max-width:1040px){
@@ -145,10 +145,11 @@ details{margin-top:5px;overflow-wrap:anywhere}
   .head{gap:20px}nav{gap:10px}.columns{grid-template-columns:40% minmax(0,1fr)}
   .card{padding:16px}.pair{grid-template-columns:1fr}.reason{padding:12px 9px}
   .dia-agenda{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dia-agenda>button{grid-column:1/-1;justify-self:end}
 }
 @media(max-width:800px){
   .head{flex-wrap:wrap;padding-top:14px;gap:5px}nav{order:3;width:100%;justify-content:space-between;gap:0}
-  nav button{font-size:13px;min-height:50px}
+  nav button{font-size:13px;min-height:50px}nav .largo{display:none}
   .intro{margin:19px 0 14px}.columns,.split{grid-template-columns:minmax(0,1fr)}.columns,.split,.left{gap:12px}
   .filters,.metrics,.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
   .filters button{padding-inline:6px}.notice{align-items:flex-start}
@@ -218,4 +219,42 @@ details{margin-top:5px;overflow-wrap:anywhere}
 .tooltip strong{font-size:15px}
 #evolucion [aria-current]{font-weight:800;text-decoration:underline}
 @media(max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Encuesta registrada en la tarjeta: corregir o eliminar */
+.acciones-encuesta{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 10px}
+.acciones-encuesta button{min-height:36px;padding:7px 14px}
+button.peligro{color:#a3402c}
+button.peligro:hover{background:#ffebe6}
+/* Con «Asistió» no hay motivo: los datos de la cita usan el ancho disponible */
+.columns:has(>#bloque-motivo[hidden]){grid-template-columns:minmax(0,680px)}
+/* Configuración */
+.pestanas{display:flex;flex-wrap:wrap;gap:6px;background:white;border:1px solid #dce6e8;border-radius:12px;padding:6px;margin-bottom:18px}
+.pestanas button{background:transparent;color:var(--muted);min-height:38px;padding:7px 15px}
+.pestanas button:hover{background:#eaf6f4;color:var(--teal)}
+.pestanas [aria-selected=true]{background:#e0f3ef;color:var(--teal)}
+.cfg{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:18px;align-items:start}
+.cfg-form{position:sticky;top:14px}
+.cfg-form.editando{border-color:#54a19a;box-shadow:0 3px 10px #0f3d4a12}
+.cfg-campos{display:grid;gap:14px;margin-top:16px}
+.cfg-campos .check{font-weight:500;align-items:flex-start;line-height:1.35}
+.cfg-form .actions{margin:18px 0 0}
+.cfg .row .sub,#cfg-registros .row .sub{margin:0}
+.cfg-filtros{display:grid;grid-template-columns:minmax(0,1.6fr) repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;align-items:end}
+.cfg-filtros:has(>label:only-child){grid-template-columns:minmax(0,1fr)}
+.registros-filtros{grid-template-columns:minmax(170px,230px) minmax(0,1fr) auto}
+.registros-filtros button{min-height:42px}
+.cfg-tabla :is(td,th){text-align:left}
+.cfg-tabla :is(td,th).num{text-align:right}
+.cfg-tabla td:last-child{width:1%}
+.acciones{display:flex;gap:2px;justify-content:flex-end}
+.acciones button{min-height:32px;padding:4px 9px;font-size:13px}
+.etiqueta{display:inline-block;font-size:12px;font-weight:650;line-height:1.5;border-radius:20px;padding:1px 9px;background:#eef3f4;color:var(--muted);white-space:nowrap}
+.etiqueta.consulta{background:#e3effa;color:#1d5a8a}
+.etiqueta.procedimiento{background:#fff1d6;color:#7a4a12}
+.etiqueta.examen{background:#efe9fa;color:#5b3f8f}
+.etiqueta.activa{background:#def4ea;color:#176a52}
+.sin-valor{color:#8a5b14;font-weight:600}
+#prestaciones-mes td:first-child .etiqueta{margin-left:6px}
+@media(max-width:1040px){.cfg{grid-template-columns:minmax(0,1fr)}.cfg-form{position:static}}
+@media(max-width:800px){.registros-filtros{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.registros-filtros button{grid-column:1/-1}}
+@media(max-width:540px){.cfg-filtros,.registros-filtros{grid-template-columns:minmax(0,1fr)}.pestanas button{flex:1 1 40%;padding:7px 8px}}
 @media(max-width:800px){.consolidado-filtros{grid-template-columns:minmax(0,1fr)}}

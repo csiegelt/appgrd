@@ -7,7 +7,7 @@ import { startServer } from '../server.mjs';
 
 const equipo={APPGRD_DB_PROJECT:'appcmst',APPGRD_DB_PREFIX:'appgrd_',APPGRD_DB_REF:'a'.repeat(20),
  COVADONGA_CITA_KEY:'b'.repeat(64),COVADONGA_DB:'cli'};
-test('Recepción revisa capturas y texto localmente, conserva contactos elegidos y registra una encuesta', {timeout:95000},async t=>{
+test('Recepción revisa capturas y texto localmente, conserva contactos elegidos y registra una encuesta', {timeout:140000},async t=>{
   const sql=[], network=[], errors=[];
   // Pausa una consulta para observar los skeletons mientras Supabase responde.
   let pausa=null;
@@ -15,7 +15,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   const db=new PGlite();
   t.after(()=>db.close());
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
-  for(const file of ['001_encuesta','002_agenda','003_acceso','004_asistencia'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
+  for(const file of ['001_encuesta','002_agenda','003_acceso','004_asistencia','005_configuracion'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
   const server=await startServer(0,{env:equipo,usageFile:null,covadongaQuery:async(_,statement)=>{
     sql.push(statement);
     if(pausa&&statement.includes(pausa.texto))await pausa.espera;
@@ -55,7 +55,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal(await page.$eval('[data-campo=telefono]',e=>e.value),'+56900000000');
   await page.click('#cancelar');
   // La encuesta vive en las tarjetas de la agenda: el menú no tiene pestaña propia.
-  assert.deepEqual(await page.$$eval('nav button',b=>b.map(x=>x.textContent.trim())),['Agenda','Indicadores','Consolidado mensual']);
+  assert.deepEqual(await page.$$eval('nav button',b=>b.map(x=>x.textContent.trim())),['Agenda','Indicadores','Consolidado mensual','Configuración']);
   await page.$eval('#box',e=>e.value='TEST1');
   await page.$eval('#dia',(e,v)=>e.value=v,proximo);
   await page.select('#especialidad-agenda','Cardiología');
@@ -211,7 +211,10 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   for(const texto of [/Tasa combinada\s*50,0 %/,/Sobre la meta de 12\s%/,/Citas agendadas\s*4/,/2 atendidas/,/Cupos perdidos\s*1/,/Reincidencia\s*100,0 %/,/Valor perdido\s*\$25\.000/,/Atenciones registradas\s*1/,/\$18\.000/,/Motivo principal\s*(Cambio de agenda|Paciente reincidente)/])
     assert.match(kpis,texto);
   assert.ok((await page.$$('#hallazgos li')).length>=3);
-  assert.match(await page.$eval('#prestaciones-mes',e=>e.textContent),/Consulta cardiología02\$0\$25\.000Control general10\$18\.000\$0/);
+  // La categoría viene de Configuración; una prestación escrita a mano queda sin categoría.
+  assert.match(await page.$eval('#prestaciones-mes',e=>e.textContent),/Consulta cardiología Consulta02\$0\$25\.000Control general Sin categoría10\$18\.000\$0/);
+  assert.match(await page.$eval('#categorias-mes',e=>e.textContent),/Consulta02\$0\$25\.000Sin categoría10\$18\.000\$0/);
+  assert.match(await page.$eval('#profesionales-mes',e=>e.textContent),/Aún no hay encuestas con profesional/);
   assert.equal((await page.$$('#tendencia .columna.actual')).length,1);
   await page.$eval('#tendencia .mes',e=>e.focus());
   assert.match(await page.$eval('#tendencia .tooltip:not([hidden])',e=>e.textContent),/50,0 %.*2 faltas de 4 citas/);
@@ -234,8 +237,92 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   soltar();
   await tarjetas(4);
   assert.equal(await page.$('#lista .esq-tarjeta'),null);
+  // Configuración: prestaciones base por categoría y sin valor; se editan, crean y eliminan.
+  await page.click('nav [data-go=configuracion]');
+  assert.equal(await page.$eval('#titulo',e=>e.textContent),'Configuración');
+  const resumenCfg=()=>page.$eval('#cfg-prestaciones [data-resumen]',e=>e.textContent);
+  assert.equal(await resumenCfg(),'45 prestaciones · 21 consultas · 9 procedimientos · 15 exámenes · 45 sin valor');
+  const accion=(seccion,texto)=>page.$eval(`#cfg-${seccion} [aria-label="${texto}"]`,b=>b.click());
+  const listo=texto=>page.waitForFunction(t=>document.querySelector('#mensaje').textContent.includes(t)&&!document.querySelector('#actualizar').disabled,{},texto);
+  const elegirTexto=(sel,texto)=>page.$eval(sel,(s,t)=>{s.value=[...s.options].find(o=>o.text===t).value;s.dispatchEvent(new Event('change',{bubbles:true}));},texto);
+  await accion('prestaciones','Editar Consulta cardiología');
+  assert.equal(await page.$eval('#cfg-prestaciones [data-titulo]',e=>e.textContent),'Editar prestación');
+  const valorCfg='#cfg-prestaciones [name=valor]';
+  await page.$eval(valorCfg,e=>{e.value='';});
+  await page.type(valorCfg,'30000');
+  assert.equal(await page.$eval(valorCfg,e=>e.value),'30.000');
+  await page.click('#cfg-prestaciones [data-guardar]');
+  await listo('Consulta cardiología quedó actualizada');
+  assert.equal(await page.$eval('#cfg-prestaciones [data-titulo]',e=>e.textContent),'Nueva prestación');
+  assert.match(await page.$eval('#cfg-prestaciones [data-lista]',e=>e.textContent),/Consulta cardiologíaConsultaCardiología\$30\.000Activa/);
+  await page.click('#tab-especialidades');
+  assert.equal(await page.$eval('#cfg-prestaciones',e=>e.hidden),true);
+  await page.type('#cfg-especialidades [name=nombre]','Broncopulmonar');
+  await page.click('#cfg-especialidades [data-guardar]');
+  await listo('Broncopulmonar quedó agregada');
+  await page.type('#cfg-especialidades [name=nombre]','broncopulmonar');
+  await page.click('#cfg-especialidades [data-guardar]');
+  await listo('Ya existe un registro con ese nombre.');
+  assert.equal(await page.$eval('#mensaje',e=>e.className),'error');
+  await page.click('#cfg-especialidades [type=reset]');
+  // Las pestañas también se recorren con las flechas del teclado.
+  await page.focus('#tab-especialidades');await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'tab-profesionales');
+  await page.type('#cfg-profesionales [name=nombre]','Dra. Ana Ejemplo');
+  await elegirTexto('#cfg-profesionales [name=especialidad_id]','Cardiología');
+  await page.click('#cfg-profesionales [data-guardar]');
+  await listo('Dra. Ana Ejemplo quedó agregado');
+  await page.click('#tab-prestaciones');
+  await page.type('#cfg-prestaciones [name=nombre]','Test de marcha');
+  await page.select('#cfg-prestaciones [name=categoria]','examen');
+  await elegirTexto('#cfg-prestaciones [name=especialidad_id]','Broncopulmonar');
+  await page.type(valorCfg,'35000');
+  await page.click('#cfg-prestaciones [data-guardar]');
+  await listo('Test de marcha quedó agregada');
+  assert.equal(await resumenCfg(),'46 prestaciones · 21 consultas · 9 procedimientos · 16 exámenes · 44 sin valor');
+  await page.select('#cfg-prestaciones [data-filtro=categoria]','examen');
+  assert.equal((await page.$$('#cfg-prestaciones tbody tr')).length,16);
+  await shot('configuracion');
+  await page.type('#cfg-prestaciones [data-filtro=q]','marcha');
+  assert.equal((await page.$$('#cfg-prestaciones tbody tr')).length,1);
+  // Una especialidad con prestaciones no se elimina; la prestación sí.
+  await page.click('#tab-especialidades');
+  await accion('especialidades','Eliminar Broncopulmonar');
+  await listo('tiene profesionales o prestaciones asociadas');
+  await page.click('#tab-prestaciones');
+  await accion('prestaciones','Eliminar Test de marcha');
+  await listo('Se eliminó «Test de marcha».');
+  assert.equal(await resumenCfg(),'45 prestaciones · 21 consultas · 9 procedimientos · 15 exámenes · 44 sin valor');
+  // Encuestas registradas del mes: día, hora y nombre, sin RUT ni teléfono.
+  await page.click('#tab-registros');
+  await page.waitForFunction(()=>document.querySelectorAll('#cfg-registros tbody tr').length===3);
+  assert.equal(await page.$eval('#cfg-registros [data-mes]',e=>e.value),proximo.slice(0,7));
+  assert.match(await page.$eval('#cfg-registros [data-resumen]',e=>e.textContent),/^3 encuestas en /);
+  assert.doesNotMatch(await page.$eval('#cfg-registros [data-lista]',e=>e.textContent),/12345678-5|56900000000/);
+  await page.type('#cfg-registros [data-filtro=q]','llegada');
+  assert.equal((await page.$$('#cfg-registros tbody tr')).length,1);
+  await shot('registros');
+  // Abrir en agenda: la tarjeta queda desplegada con la encuesta lista para corregir.
+  await accion('registros','Abrir en agenda Llegada De Prueba');
+  await page.waitForSelector('.cuerpo #encuesta.en-tarjeta');
+  assert.equal(await page.$eval('#titulo',e=>e.textContent),'Agenda del día');
+  assert.deepEqual(await page.evaluate(()=>['tipo','prestacion','valor'].map(k=>document.querySelector(`#encuesta [name=${k}]`).value)),['asistio','Control general','18.000']);
+  assert.equal(await page.$eval('#guardar',e=>e.textContent),'Guardar cambios →');
+  // El profesional se elige entre los de la especialidad de la cita.
+  assert.deepEqual(await page.$$eval('[name=profesional] option',o=>o.map(x=>x.value)),['','Dra. Ana Ejemplo']);
+  await page.select('[name=profesional]','Dra. Ana Ejemplo');
+  await shot('editar-encuesta');
+  await page.click('#guardar');
+  await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('Cambios guardados'));
+  await page.waitForSelector('#registro > #encuesta:not(.en-tarjeta)');
+  const llegada=()=>page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Llegada De Prueba')).querySelector('.cuerpo').textContent);
+  assert.match(await llegada(),/Estado final: Asistió · Profesional: Dra\. Ana Ejemplo · Prestación: Control general \(\$18\.000\)/);
+  // Eliminar desde la tarjeta: la cita vuelve a quedar sin encuesta.
+  await page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Llegada De Prueba')).querySelector('.peligro').click());
+  await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('Encuesta eliminada'));
+  assert.equal((await page.$$('.hecha')).length,2);
   await page.setViewport({width:375,height:810});
-  for(const v of ['indicadores','agenda','consolidado']){
+  for(const v of ['indicadores','agenda','consolidado','configuracion']){
     await page.click('nav [data-go='+v+']');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,v);
     if(v==='consolidado')await shot('movil');

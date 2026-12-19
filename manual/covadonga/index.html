@@ -15,7 +15,8 @@
     <nav aria-label="Seguimiento de citas">
       <button data-go="agenda" aria-current="page"><svg><use href="#i-calendar"/></svg>Agenda</button>
       <button data-go="indicadores"><svg><use href="#i-chart"/></svg>Indicadores</button>
-      <button data-go="consolidado"><svg><use href="#i-survey"/></svg>Consolidado mensual</button>
+      <button data-go="consolidado"><svg><use href="#i-survey"/></svg>Consolidado<span class="largo"> mensual</span></button>
+      <button data-go="configuracion"><svg><use href="#i-config"/></svg>Configuración</button>
     </nav>
     <a class="back" href="../proyecto/index.html">← Proyecto</a>
   </div>
@@ -42,6 +43,7 @@
       <label>Día de las citas<input id="dia" type="date" required min="2000-01-01" max="2099-12-31"></label>
       <label>Agenda o box<input id="box" maxlength="12" value="GENERAL" pattern="[A-Za-z0-9]{1,12}" required></label>
       <label>Especialidad de la agenda<select id="especialidad-agenda" required></select></label>
+      <label>Profesional<select id="profesional-agenda"></select></label>
       <button class="outline" id="abrir-dia">Abrir día</button>
     </div>
     <div class="split ingreso">
@@ -101,10 +103,12 @@
               <label>Edad en años<select name="edad" required></select></label>
               <label>Especialidad<select name="especialidad" required></select></label>
             </div>
+            <label>Profesional<select name="profesional"></select></label>
             <div class="pair">
-              <label>Prestación<input name="prestacion" maxlength="60" list="prestaciones" spellcheck="false" placeholder="Ej. Consulta (opcional)"></label>
+              <label>Prestación<input name="prestacion" maxlength="60" list="prestaciones" spellcheck="false" placeholder="Ej. Consulta (opcional)" aria-describedby="prestacion-ayuda"></label>
               <label>Valor<span class="fono prefijo"><span aria-hidden="true">$</span><input name="valor" inputmode="numeric" maxlength="11" placeholder="25.000 (opcional)" aria-label="Valor en pesos"></span></label>
             </div>
+            <small id="prestacion-ayuda" class="ayuda" aria-live="polite"></small>
             <datalist id="prestaciones"></datalist>
             <p class="hint manual">Usa solo el código de la cita en el formulario. Los datos de contacto se administran en Agenda.</p>
           </fieldset>
@@ -157,8 +161,12 @@
     </div>
     <div class="card">
       <h2>Prestaciones del mes</h2>
-      <p>Asistencias y faltas por prestación, con el valor registrado en las encuestas. Ordenadas por valor perdido.</p>
+      <p>Asistencias y faltas por prestación, con su categoría y el valor registrado en las encuestas. Ordenadas por valor perdido.</p>
       <div id="prestaciones-mes"></div>
+    </div>
+    <div class="split">
+      <div class="card"><h2>Por categoría</h2><p>Consultas, procedimientos y exámenes según la prestación de cada encuesta.</p><div id="categorias-mes"></div></div>
+      <div class="card"><h2>Por profesional</h2><p>Solo encuestas con profesional registrado.</p><div id="profesionales-mes"></div></div>
     </div>
     <div class="card">
       <h2>Evolución mensual</h2>
@@ -173,12 +181,92 @@
       </div>
     </div>
   </section>
+  <section id="configuracion" hidden aria-label="Configuración">
+    <div class="pestanas" role="tablist" aria-label="Secciones de configuración">
+      <button role="tab" id="tab-prestaciones" aria-controls="cfg-prestaciones" aria-selected="true" data-tab="prestaciones">Prestaciones</button>
+      <button role="tab" id="tab-especialidades" aria-controls="cfg-especialidades" aria-selected="false" tabindex="-1" data-tab="especialidades">Especialidades</button>
+      <button role="tab" id="tab-profesionales" aria-controls="cfg-profesionales" aria-selected="false" tabindex="-1" data-tab="profesionales">Profesionales</button>
+      <button role="tab" id="tab-registros" aria-controls="cfg-registros" aria-selected="false" tabindex="-1" data-tab="registros">Encuestas registradas</button>
+    </div>
+    <div class="cfg" role="tabpanel" id="cfg-prestaciones" aria-labelledby="tab-prestaciones">
+      <form class="card cfg-form" autocomplete="off">
+        <h2><span class="step">+</span><span data-titulo>Nueva prestación</span></h2>
+        <p>Nombre, categoría y valor en pesos. Sin especialidad, se ofrece en todas.</p>
+        <div class="cfg-campos">
+          <label>Nombre<input name="nombre" maxlength="60" required spellcheck="false" placeholder="Ej. Ecocardiograma"></label>
+          <label>Categoría<select name="categoria" required></select></label>
+          <label>Especialidad<select name="especialidad_id"></select></label>
+          <label>Valor<span class="fono prefijo"><span aria-hidden="true">$</span><input name="valor" inputmode="numeric" maxlength="11" placeholder="Sin valor" aria-label="Valor en pesos"></span></label>
+          <label class="check"><input type="checkbox" name="activo" checked>Activa: se ofrece en la encuesta</label>
+        </div>
+        <div class="actions"><button type="reset" class="plain">Limpiar</button><button data-guardar>Agregar prestación</button></div>
+      </form>
+      <div class="card">
+        <div class="row"><h2>Prestaciones</h2><p class="sub" data-resumen></p></div>
+        <div class="cfg-filtros">
+          <label>Buscar<input type="search" data-filtro="q" autocomplete="off" spellcheck="false" placeholder="Nombre de la prestación"></label>
+          <label>Categoría<select data-filtro="categoria"></select></label>
+          <label>Especialidad<select data-filtro="especialidad_id"></select></label>
+        </div>
+        <div data-lista></div>
+      </div>
+    </div>
+    <div class="cfg" role="tabpanel" id="cfg-especialidades" aria-labelledby="tab-especialidades" hidden>
+      <form class="card cfg-form" autocomplete="off">
+        <h2><span class="step">+</span><span data-titulo>Nueva especialidad</span></h2>
+        <p>Aparece en la agenda, la encuesta y los indicadores. «Sin dato» siempre está disponible.</p>
+        <div class="cfg-campos">
+          <label>Nombre<input name="nombre" maxlength="48" required spellcheck="false" placeholder="Ej. Broncopulmonar"></label>
+          <label class="check"><input type="checkbox" name="activo" checked>Activa: aparece en la agenda y la encuesta</label>
+        </div>
+        <div class="actions"><button type="reset" class="plain">Limpiar</button><button data-guardar>Agregar especialidad</button></div>
+      </form>
+      <div class="card">
+        <div class="row"><h2>Especialidades</h2><p class="sub" data-resumen></p></div>
+        <div class="cfg-filtros"><label>Buscar<input type="search" data-filtro="q" autocomplete="off" spellcheck="false" placeholder="Nombre de la especialidad"></label></div>
+        <div data-lista></div>
+      </div>
+    </div>
+    <div class="cfg" role="tabpanel" id="cfg-profesionales" aria-labelledby="tab-profesionales" hidden>
+      <form class="card cfg-form" autocomplete="off">
+        <h2><span class="step">+</span><span data-titulo>Nuevo profesional</span></h2>
+        <p>Se elige en la agenda del día y en la encuesta, filtrado por su especialidad.</p>
+        <div class="cfg-campos">
+          <label>Nombre<input name="nombre" maxlength="80" required spellcheck="false" placeholder="Ej. Dra. Ana Ejemplo"></label>
+          <label>Especialidad<select name="especialidad_id" required></select></label>
+          <label class="check"><input type="checkbox" name="activo" checked>Activo: aparece en la agenda y la encuesta</label>
+        </div>
+        <div class="actions"><button type="reset" class="plain">Limpiar</button><button data-guardar>Agregar profesional</button></div>
+      </form>
+      <div class="card">
+        <div class="row"><h2>Profesionales</h2><p class="sub" data-resumen></p></div>
+        <div class="cfg-filtros">
+          <label>Buscar<input type="search" data-filtro="q" autocomplete="off" spellcheck="false" placeholder="Nombre del profesional"></label>
+          <label>Especialidad<select data-filtro="especialidad_id"></select></label>
+        </div>
+        <div data-lista></div>
+      </div>
+    </div>
+    <div role="tabpanel" id="cfg-registros" aria-labelledby="tab-registros" hidden>
+      <div class="card">
+        <div class="row"><h2>Encuestas registradas</h2><p class="sub" data-resumen></p></div>
+        <p>Para corregir una encuesta se abre en la tarjeta del paciente, en la agenda de su día. Eliminarla deja la cita sin encuesta y recalcula los indicadores.</p>
+        <div class="cfg-filtros registros-filtros">
+          <label>Mes de la cita<select data-mes></select></label>
+          <label>Buscar<input type="search" data-filtro="q" autocomplete="off" spellcheck="false" placeholder="Paciente, prestación o profesional"></label>
+          <button class="outline" data-actualizar>Actualizar</button>
+        </div>
+        <div data-lista></div>
+      </div>
+    </div>
+  </section>
   <footer>Proyecto Covadonga · Seguimiento mensual de inasistencias y anulaciones</footer>
 </main>
 <svg width="0" height="0" aria-hidden="true">
   <symbol id="i-survey" viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h4"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6 16v-5m6 5V4m6 12V8"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M4 6h16v14H4zM8 3v5m8-5v5M4 11h16"/></symbol>
+  <symbol id="i-config" viewBox="0 0 24 24"><path d="M4 6h10m4 0h2M4 12h4m4 0h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
 </svg>
 </body>
 </html>

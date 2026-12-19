@@ -1,4 +1,4 @@
-import { especialidades } from './covadonga-datos.js';
+import { nombreEspecialidad, nombreProfesional } from './covadonga-datos.js';
 
 // Situación copiada de Medilink, solo como referencia. El estado final se registra en la encuesta.
 export const estados = ['Revisar', 'No asiste', 'Anulada', 'Atendido', 'Reservada', 'Confirmada'];
@@ -101,12 +101,15 @@ export function validarFila(r) {
   const rut=normalizarRut(r.rut),telefono=telefonos(r.telefono);
   if(rut&&!rutValido(rut))throw Error('Comprueba el dígito verificador del RUT o deja el campo vacío.');
   if(telefono&&!/^\+56[2-9]\d{8}(?:, \+56[2-9]\d{8}){0,2}$/.test(telefono))throw Error('Revisa el teléfono chileno o deja el campo vacío.');
-  if(!especialidades.includes(r.especialidad)||!estados.includes(r.estado)) throw Error('Verifica la especialidad y el estado de la cita.');
+  if(typeof r.especialidad!=='string'||!nombreEspecialidad.test(r.especialidad)||!estados.includes(r.estado)) throw Error('Verifica la especialidad y el estado de la cita.');
+  // Profesional de la agenda (opcional). Las citas guardadas antes no lo tienen.
+  const profesional=typeof r.profesional==='string'?clean(r.profesional):'';
+  if(profesional&&!nombreProfesional.test(profesional))throw Error('Revisa el nombre del profesional.');
   // Un paciente puede repetirse y varias citas pueden compartir hora: cada cita lleva un sufijo
   // aleatorio. Se conserva el código recibido (incluido el formato anterior sin sufijo).
   const base=`AG-${dia}-${box}-${r.hora.replace(':','')}`;
   const cita=typeof r.cita==='string'&&(r.cita===base||new RegExp(`^${base}-[A-Z0-9]{6}$`).test(r.cita))?r.cita:base+'-'+sufijo();
-  return {dia,box,hora:r.hora,nombre,rut,telefono,estado:r.estado,especialidad:r.especialidad,cita};
+  return {dia,box,hora:r.hora,nombre,rut,telefono,estado:r.estado,especialidad:r.especialidad,profesional,cita};
 }
 function sufijo() {
   const bytes=crypto.getRandomValues(new Uint8Array(6));
