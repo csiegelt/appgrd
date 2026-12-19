@@ -84,7 +84,7 @@ async function main() {
     if (command === 'check') { console.log(JSON.stringify(await preflight(run), null, 2)); return; }
     const task = taskConfig(id);
     const before = fingerprint(root);
-    const requiredBranch = id === 'covadonga-encuesta' ? 'feature/covadonga-encuesta' : BRANCH;
+    const requiredBranch = ['covadonga-encuesta','covadonga-agenda'].includes(id) ? 'feature/covadonga-encuesta' : BRANCH;
     if (before.branch !== requiredBranch) throw Error('Rama incorrecta: se requiere ' + requiredBranch);
     const taskDir = join(local, 'tasks', id); mkdirSync(taskDir, { recursive: true });
     if (command === 'test') {

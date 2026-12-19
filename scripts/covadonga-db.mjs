@@ -7,7 +7,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workdir = resolve(root, '.local/appcmst/cli');
 const migration = resolve(root, 'supabase/covadonga/001_encuesta.sql');
+const agendaMigration = resolve(root, 'supabase/covadonga/002_agenda.sql');
 export const inspection = `select
+  to_regclass('public.appgrd_covadonga_agenda') is not null as agenda,
+  (select obj_description(oid,'pg_class') from pg_class where relnamespace='public'::regnamespace
+    and relname='appgrd_covadonga_agenda' and relkind='r' and relrowsecurity) as sello,
   (select count(*) from pg_class where relnamespace='public'::regnamespace and relname in
     ('appgrd_covadonga_encuestas','appgrd_covadonga_meses') and relkind='r' and relrowsecurity)::int as protegidas,
   (select count(*) from pg_class where relnamespace='public'::regnamespace and starts_with(relname,'appgrd_covadonga_'))::int as objetos,
@@ -30,6 +34,15 @@ export function statement(action, row) {
   if (action === 'panel') return 'select public.appgrd_covadonga_panel() as result';
   const literal = Buffer.from(JSON.stringify(row)).toString('base64');
   const payload = "convert_from(decode('" + literal + "','base64'),'UTF8')::jsonb";
+  if(action==='agenda/guardar')return `with written as (
+    insert into public.appgrd_covadonga_agenda (cita_hash,dia_hash,cifrado)
+    select cita_hash,dia_hash,cifrado from jsonb_to_recordset(${payload}) as r(cita_hash text,dia_hash text,cifrado text)
+    on conflict (cita_hash) do nothing returning 1)
+    select count(*)::int as result from written`;
+  if(action==='agenda/dia')return `select coalesce(jsonb_agg(jsonb_build_object(
+      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null)), '[]'::jsonb) as result
+    from public.appgrd_covadonga_agenda a left join public.appgrd_covadonga_encuestas e using(cita_hash)
+    where a.dia_hash=(${payload}->>'dia_hash')`;
   const insert = action === 'encuestas'
     ? 'insert into public.appgrd_covadonga_encuestas select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,' + payload + ') on conflict (cita_hash) do nothing'
     : action === 'meses'
@@ -75,15 +88,24 @@ export function run(action, env, execute = cli) {
   const target = ['db','query','--linked','--project-ref',project.id];
   function status() {
     const [row] = execute([...target,inspection]);
-    if (row?.protegidas === 2 && row.version === 'appgrd_covadonga_001' && row.funciones === 1) return 'instalada';
+    if (row?.protegidas === 2 && row.version === 'appgrd_covadonga_001' && row.funciones === 1) {
+      if (row.agenda===true && row.sello==='appgrd_covadonga_002') return 'instalada';
+      if (row.agenda===false && row.sello===null) return 'agenda pendiente';
+    }
     if (row?.objetos === 0 && row.funciones === 0) return 'pendiente';
     throw Error('Existen objetos de Covadonga con un esquema diferente. Se conserva todo.');
   }
   let state = status();
-  if (action === 'migrate' && state === 'pendiente') {
+  if (action === 'migrate' && state !== 'instalada') {
     if (env.APPGRD_DB_REF !== project.id) throw Error('Fija APPGRD_DB_REF en .env con la referencia mostrada por npm run db:check.');
-    execute([...target,'--file',migration]);
-    state = status();
+    if(state==='pendiente') {
+      execute([...target,'--file',migration]);
+      state=status();
+    }
+    if(state==='agenda pendiente'){
+      execute([...target,'--file',agendaMigration]);
+      state=status();
+    }
     if (state !== 'instalada') throw Error('No se pudo verificar la instalación.');
   }
   return { project:project.name, ref:project.id, state };

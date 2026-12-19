@@ -1,18 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
-import { mkdirSync, existsSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { startServer } from '../server.mjs';
 
 const equipo={APPGRD_DB_PROJECT:'appcmst',APPGRD_DB_PREFIX:'appgrd_',APPGRD_DB_REF:'a'.repeat(20),
  COVADONGA_CITA_KEY:'b'.repeat(64),COVADONGA_PASSWORD:'recepcion-sintetica',COVADONGA_DB:'cli'};
-test('Recepción completa una encuesta desde una captura ficticia sin subir nombres, imagen ni teléfonos', {timeout:95000},async t=>{
+test('Recepción revisa capturas y texto localmente, conserva contactos elegidos y registra una encuesta', {timeout:95000},async t=>{
   const sql=[], network=[], errors=[];
-  let saved=false;
+  const db=new PGlite();
+  t.after(()=>db.close());
+  await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
+  for(const file of ['001_encuesta','002_agenda'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
   const server=await startServer(0,{env:equipo,usageFile:null,covadongaQuery:async(_,statement)=>{
     sql.push(statement);
-    if(statement.startsWith('with written')){ saved=true;return true; }
-    return {encuestas:saved?[{tipo:'nsp',edad:'Sin dato',mes:'2027-02',especialidad:'Cardiología',motivo:'agenda',recuperacion:'si',n:1}]:[],meses:[]};
+    return (await db.query(statement)).rows[0].result;
   }});
   t.after(()=>new Promise(done=>server.close(done)));
   const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true,args:['--disable-gpu']});
@@ -23,16 +26,30 @@ test('Recepción completa una encuesta desde una captura ficticia sin subir nomb
   page.on('request',r=>{if(!r.url().startsWith('data:image/svg+xml;base64,'))network.push({url:r.url(),payload:r.postData()||''});});
   page.on('pageerror',e=>errors.push(e.message));
   await page.setViewport({width:1390,height:1000});
+  page.on('dialog',d=>d.accept());
   await page.goto(origin+'/manual/covadonga/index.html');
   await page.waitForSelector('#login button:enabled');
+  await page.click('nav [data-go=agenda]');
+  await page.evaluate(()=>{
+    const dt=new DataTransfer();
+    dt.setData('text/html','<table><tr><td>10:00</td><td><a href="https://example.test/">Paciente Prueba</a> 12345678-5<br> +56900000000</td><td>Dr. Ejemplo</td><td>No asiste</td></tr></table>');
+    document.querySelector('#texto').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true}));
+  });
+  assert.equal(await page.$eval('[data-campo=nombre]',e=>e.value),'Paciente Prueba');
+  await page.click('#crear');
+  assert.match(await page.$eval('#mensaje',e=>e.textContent),/clave de recepción/);
+  assert.equal(sql.length,0);
   await page.type('#login input',equipo.COVADONGA_PASSWORD);
   await page.click('#login button');
   await page.waitForSelector('#guardar:enabled');
   mkdirSync('test-results',{recursive:true});
   const shot=id=>page.screenshot({path:'test-results/covadonga-'+id+'.png',fullPage:true});
+  assert.equal(await page.$eval('[data-campo=telefono]',e=>e.value),'+56900000000');
+  await page.click('#cancelar');
+  await page.click('nav [data-go=registro]');
   await shot('encuesta');
   await page.click('nav [data-go=agenda]');
-  await page.type('#box','TEST1');
+  await page.$eval('#box',e=>e.value='TEST1');
   await page.$eval('#dia',e=>e.value='2027-02-01');
   await page.select('#especialidad-agenda','Cardiología');
   assert.ok(existsSync('.local/ocr/spa.traineddata'),'Prepara el modelo de español.');
@@ -48,22 +65,44 @@ test('Recepción completa una encuesta desde una captura ficticia sin subir nomb
       ctx.fillStyle='#0088ee';ctx.font='bold 13px Arial';
       ctx.fillText(['Prueba Uno','Abril Luna','Ejemplo Dos'][i],78,y+24);
       if(i===1)ctx.fillText('Del Valle',66,y+44);
-      ctx.fillStyle='#446699';ctx.font='12px Arial';ctx.fillText('0000000-0',78,y+63);
-      ctx.fillText('+56000000000',78,y+74);
+      ctx.fillStyle='#446699';ctx.font='12px Arial';ctx.fillText('12345678-5',83,y+(i===1?63:44));
+      ctx.fillText('+56900000000',83,y+(i===1?83:64));
       ctx.fillText('Profesional de prueba',334,y+24);
       ctx.fillStyle='#0088ee';ctx.font='13px Arial';ctx.fillText(['Atendido','No asiste','Anulada'][i],503,y+24);
     }
+    const reducida=document.createElement('canvas');
+    reducida.width=514;reducida.height=191;
+    reducida.getContext('2d').drawImage(c,0,0,514,191);
     const dt=new DataTransfer();
-    dt.items.add(new File([await new Promise(ok=>c.toBlob(ok))],'sintetica.png',{type:'image/png'}));
+    dt.items.add(new File([await new Promise(ok=>reducida.toBlob(ok))],'sintetica.png',{type:'image/png'}));
     document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt}));
   });
-  await page.waitForFunction(()=>!document.querySelector('#crear').disabled, {timeout:66000});
-  const text=await page.$eval('#texto',e=>e.value);
-  const estado=await page.$eval('#ocr',e=>e.textContent);
-  console.log('Lectura sintética',estado,text);
-  assert.match(text,/09:15 Abril Luna Del Valle \| No asiste/i);
-  assert.doesNotMatch(text,/000000|Profesional/);
+  await page.waitForSelector('#revision:not([hidden])', {timeout:66000});
+  const preview=()=>page.$$eval('#filas tbody tr',rows=>rows.map(row=>Object.fromEntries(
+    [...row.querySelectorAll('[data-campo]')].map(c=>[c.dataset.campo,c.type==='checkbox'?c.checked:c.value]))));
+  const lectura=await preview();
+  assert.equal(lectura.length,3);
+  assert.match(lectura[1].nombre,/Abril Luna Del Valle/i);
+  assert.equal(lectura[1].hora,'09:15');
+  assert.equal(lectura[1].estado,'No asiste');
+  assert.deepEqual(lectura.map(c=>c.usar),[false,true,true]);
+  await page.evaluate(()=>{
+    const dt=new DataTransfer();
+    dt.setData('text/plain','08:00\tOmitir Prueba 12345678-5\n+56900000009\tAtendido\n09:15\tAbril Luna Del Valle 12345678-5\n+56900000000 - +56900000000\tNo asiste\n10:30\tEjemplo Dos\tAnulada');
+    document.querySelector('#texto').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true}));
+  });
+  assert.deepEqual((await preview())[1],{usar:true,hora:'09:15',nombre:'Abril Luna Del Valle',rut:'12345678-5',telefono:'+56900000000',estado:'No asiste'});
+  await shot('revision');
+  assert.doesNotMatch(JSON.stringify(network),/Abril|Paciente Prueba|56900000000|image\/png|base64/);
   await page.click('#crear');
+  await page.waitForSelector('.persona:enabled');
+  await page.waitForSelector('#abrir-dia:enabled');
+  await page.click('#abrir-dia');
+  await page.waitForSelector('#abrir-dia:enabled');
+  await page.type('#buscar','12.345.678-5');
+  assert.equal((await page.$$('.persona')).length,1);
+  assert.match(await page.$eval('#lista details p',e=>e.textContent),/12345678-5.*\+56900000000/);
+  await page.$eval('#buscar',e=>{e.value='';e.dispatchEvent(new Event('input'));});
   await shot('agenda');
   assert.equal((await page.$$('.persona')).length,2);
   await page.click('.persona');
@@ -71,14 +110,17 @@ test('Recepción completa una encuesta desde una captura ficticia sin subir nomb
   assert.equal(await page.$eval('[name=cita]',e=>e.value),'AG-2027-02-01-TEST1-0915');
   await page.click('[value=agenda]');await page.click('[value=si]');await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('guardada'));
-  assert.ok(saved);
+  assert.equal(network.filter(r=>r.url.endsWith('/agenda/guardar')).length,1);
+  assert.ok(network.find(r=>r.url.endsWith('/agenda/guardar')).payload.includes('Abril Luna'));
+  assert.doesNotMatch(JSON.stringify(network),/Omitir Prueba|56900000009|image\/png|base64/);
   assert.deepEqual(network.filter(r=>!r.url.startsWith(origin+'/')).map(r=>r.url.slice(0,90)),[]);
-  assert.doesNotMatch(JSON.stringify(network),/Abril|Del Valle|000000|image\/png|base64/);
+  assert.doesNotMatch(JSON.stringify(network.filter(r=>!r.url.endsWith('/agenda/guardar'))),/Abril|Del Valle|000000|image\/png|base64/);
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
   await page.click('nav [data-go=indicadores]');
   assert.match(await page.$eval('#pareto',e=>e.textContent),/Cambio de agenda/);
   await page.click('#salir');
   await page.waitForSelector('#demo:enabled');await page.click('#demo');
+  assert.doesNotMatch(await page.$eval('body',el=>el.textContent),/Abril Luna|56900000000/);
   await shot('indicadores');
   await page.select('#tipo','anticipada');
   assert.match(await page.$eval('#pareto',e=>e.textContent),/Sin registros/);
@@ -94,5 +136,5 @@ test('Recepción completa una encuesta desde una captura ficticia sin subir nomb
     if(v==='registro')await shot('movil');
   }
   assert.deepEqual(errors,[]);
-  assert.equal(sql.filter(q=>q.startsWith('with written')).length,1);
+  assert.equal(sql.filter(q=>q.startsWith('with written')).length,2);
 });

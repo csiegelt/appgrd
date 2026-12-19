@@ -5,7 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
 import { run, statement, inspection } from '../scripts/covadonga-db.mjs';
 import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades } from '../js/covadonga-datos.js';
-import { filas } from '../js/covadonga-agenda.js';
+import { filas, rutValido, validarFila } from '../js/covadonga-filas.js';
 import { safePath } from '../scripts/ai/review-core.mjs';
 
 const fixture = { cita:'TEST-23', tipo:'nsp', edad:'30–44', mes:'2027-01', especialidad:'Cardiología',
@@ -37,9 +37,25 @@ test('Pareto ponderado, sin doble conteo de no respuesta, filtros, eventos por g
   assert.equal(analizar(rows,{tipo:'anticipada'}).total,5);
   for(const f of [{mes:'2026-12'},{edad:'0–17'},{especialidad:'Pediatría'}]) assert.equal(analizar(rows,f).total,0);
 });
-test('agenda ficticia separa filas partidas y descarta líneas de números y columnas ajenas',()=>{
-  assert.deepEqual(filas('08:10 Abril Luna\nDe Prueba\n1234567-1\n+56700000000\nNo asiste\n09:45 Otro Ejemplo | Atendido'),[
-    {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste'}, {hora:'09:45',nombre:'Otro Ejemplo',estado:'Atendido'}]);
+const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
+const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};
+test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=>{
+  const nombre=cita.nombre;
+  const tabla=`| 08:10 | &#x20;[**${nombre}**](https://example.test/#) 12345678-5<br> +56900000000 -  +56900000000 | | Dr. Ejemp&#x6c;o **Consulta** | [No asiste ](https://example.test/#) | No hay saldo |
+| :--- | :--- | :- | :--- | :--- | :--- |
+| 12:35 | **Otro Ejemplo** 12345678-5<br> +56900000001 / +56900000002 | | Dra. Ejemplo<br> Equipo<br>**Consulta** | Atendido | Saldada |`;
+  assert.deepEqual(filas(tabla),[cita,{...cita,hora:'12:35',nombre:'Otro Ejemplo',estado:'Atendido',telefono:'+56900000001, +56900000002'}]);
+  for(const texto of [
+    '8:10 Abril Luna\nDe Prueba\n12.345.678-5\n+56 9 0000 0000\nNo asiste',
+    `Hora\tPaciente\n08:10\t${nombre} 12345678-5\n+56900000000\tDra. Ejemplo\tNo asistió`,
+    `<table><tr><td>08:10</td><td><a>${nombre}</a><br>12345678-5<br>+56900000000</td><td>Dr. Ejemplo<br>Consulta</td><td>No asiste</td></tr></table>`
+  ])assert.deepEqual(filas(texto),[cita]);
+  assert.deepEqual(filas('09:45 Otro Ejemplo | Anulada'),[{hora:'09:45',nombre:'Otro Ejemplo',estado:'Anulada',rut:'',telefono:''}]);
+  assert.equal(rutValido('12.345.678-5'),true);
+  assert.throws(()=>filas('09:45 Ejemplo\n'.repeat(101)));
+  for(const bad of [{rut:'12345678-0'},{telefono:'111'},{dia:'2027-02-29'},{box:'x/'},{estado:'Atendido'},{estado:'X'},{nombre:'<b>Nombre</b>'}]){
+    assert.throws(()=>validarFila({...registro,...bad}));
+  }
 });
 test('el destino, los estados parciales, el pin, el perfil y la revisión de archivos fallan de forma cerrada',()=>{
   const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY'};
@@ -47,15 +63,15 @@ test('el destino, los estados parciales, el pin, el perfil y la revisión de arc
   const exec=(list,partial=false)=>args=>{
     if(args[0]==='projects')return list;
     assert.deepEqual(args.slice(0,5),['db','query','--linked','--project-ref',project.id]);
-    if(args.includes('--file')) {writes++;return;}
-    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001'}:{objetos:+partial,funciones:0}];
+    if(args.includes('--file')) {assert.ok(args.at(-1).endsWith(writes?'002_agenda.sql':'001_encuesta.sql'));writes++;return;}
+    return [writes ? {protegidas:2,funciones:1,version:'appgrd_covadonga_001',agenda:writes===2,sello:writes===2?'appgrd_covadonga_002':null}:{objetos:+partial,funciones:0}];
   };
   for(const list of [[],[project,project],[{...project,name:'other'}],[{...project,status:'PAUSED'}],[{...project,id:'b'.repeat(20)}]])assert.throws(()=>run('migrate',config,exec(list)));
   assert.throws(()=>run('migrate',{...config,APPGRD_DB_REF:''},exec([project])));
   assert.throws(()=>run('migrate',config,exec([project],true)));
   assert.equal(run('check',config,exec([project])).state,'pendiente');assert.equal(writes,0);
   for(let i=0;i<2;i++)assert.equal(run('migrate',config,exec([project])).state,'instalada');
-  assert.equal(writes,1);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
+  assert.equal(writes,2);assert.equal(safePath('supabase/.gitignore'),true);assert.equal(safePath('supabase/.env'),false);
 });
 test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y totales',async t=>{
   const db=new PGlite();
@@ -65,9 +81,12 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal(original.rows[0].objetos,0);
   await db.exec(readFileSync('supabase/covadonga/001_encuesta.sql','utf8'));
   assert.equal((await db.query(inspection)).rows[0].protegidas,2);
+  assert.equal((await db.query(inspection)).rows[0].agenda,false);
+  await db.exec(readFileSync('supabase/covadonga/002_agenda.sql','utf8'));
+  assert.equal((await db.query(inspection)).rows[0].sello,'appgrd_covadonga_002');
   for(const role of ['anon','authenticated','service_role']){
     await db.exec('set role '+role);
-    for(const query of ['select * from public.appgrd_covadonga_encuestas','select * from public.appgrd_covadonga_meses',statement('panel')])await assert.rejects(db.query(query),/permission denied/);
+    for(const query of ['select * from public.appgrd_covadonga_agenda','select * from public.appgrd_covadonga_encuestas','select * from public.appgrd_covadonga_meses',statement('panel')])await assert.rejects(db.query(query),/permission denied/);
     await db.exec('reset role');
   }
   const result=async sql=>(await db.query(sql)).rows[0].result;
@@ -80,6 +99,9 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   let cookie='';
   const send=(route,body,from=origin)=>fetch(origin+'/api/covadonga/'+route,{
     method:body?'POST':'GET',headers:{cookie,origin:from,'content-type':'application/json'},body:body&&JSON.stringify(body)});
+  const fecha={dia:registro.dia};
+  assert.equal((await send('agenda/dia',fecha)).status,401);
+  assert.equal((await send('agenda/guardar',{rows:[registro]})).status,401);
   assert.equal((await send('panel')).status,401);
   assert.equal((await send('entrar',{password:'wrong'})).status,401);
   assert.equal((await send('entrar',{password:config.COVADONGA_PASSWORD},'https://example.com')).status,403);
@@ -98,7 +120,24 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal(panel.meses.length,1);assert.equal(panel.meses[0].nsp,9);
   assert.equal(panel.encuestas[0].n,1);
   assert.ok(!JSON.stringify(panel).includes(fixture.otro)&&!('cita_hash' in panel.encuestas[0]));
-  assert.equal((await send('salir',{})).status,200);assert.equal((await send('panel')).status,401);
+  for(const rows of [[],[registro,registro],[{...registro,rut:'111'}],[{...registro,estado:'Atendido'}],[registro,{...registro,dia:'2027-01-02'}]])
+    assert.equal((await send('agenda/guardar',{rows})).status,400);
+  assert.equal((await send('agenda/dia',{dia:'2001-02-29'})).status,400);
+  assert.equal(await (await send('agenda/guardar',{rows:[registro]})).json(),1);
+  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,nombre:'Otro Nombre'}]})).json(),0);
+  const raw=(await db.query('select * from public.appgrd_covadonga_agenda')).rows;
+  assert.deepEqual(Object.keys(raw[0]).sort(),['cifrado','cita_hash','dia_hash']);
+  assert.doesNotMatch(JSON.stringify(raw),/Abril|12345678-5|56900000000/);
+  const id='AG-2027-01-01-A-0810';
+  assert.deepEqual(await (await send('agenda/dia',fecha)).json(),[{...registro,cita:id,hecha:false}]);
+  assert.deepEqual(await (await send('agenda/dia',{dia:'2027-01-02'})).json(),[]);
+  assert.equal((await send('encuestas',{...fixture,cita:id})).status,201);
+  assert.equal((await (await send('agenda/dia',fecha)).json())[0].hecha,true);
+  assert.doesNotMatch(await (await send('panel')).text(),/Abril|12345678-5|56900000000|cifrado/);
+  await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64)");
+  assert.equal((await send('agenda/dia',fecha)).status,503);
+  assert.equal((await send('salir',{})).status,200);
+  assert.equal((await send('agenda/dia',fecha)).status,401);assert.equal((await send('panel')).status,401);
   for(const [i,motivo] of Object.keys(motivos).entries()) {
     const {cita,...data}=encuesta({...fixture,motivo,edad:edades[i%edades.length],especialidad:especialidades[i]});
     assert.equal(await result(statement('encuestas',{...data,cita_hash:String(i).padStart(64,'0')})),true);

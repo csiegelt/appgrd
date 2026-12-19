@@ -27,7 +27,8 @@
     <div class="tools"><span id="estado">Comprobando acceso…</span><button class="outline" id="salir" hidden>Salir</button></div>
   </div>
   <div id="acceso" class="notice" hidden>
-    <div><strong id="acceso-titulo">Acceso del equipo</strong><p id="acceso-texto">Ingresa para consultar y registrar en Supabase.</p></div>
+    <div><strong id="acceso-titulo">Acceso del equipo</strong><p id="acceso-texto">La clave de recepción protege los contactos y las encuestas.</p>
+      <details><summary>¿Dónde encuentro la clave?</summary><p>En este equipo, abre <code>.local/appcmst/.env</code> dentro de appGRD. Usa solo el valor de <code>COVADONGA_PASSWORD</code>. Mantén el archivo privado.</p></details></div>
     <form id="login"><label><span class="sr">Clave de recepción</span><input name="password" type="password" autocomplete="current-password" required placeholder="Clave de recepción"></label><button>Ingresar</button></form>
     <button class="outline" id="demo">Probar con ejemplos</button>
   </div>
@@ -36,31 +37,36 @@
   <section id="agenda" hidden aria-label="Agenda de recepción">
     <div class="columns">
       <div class="card">
-        <h2>Importar una agenda</h2>
-        <p>Pega la tabla completa de Medilink, desde Hora hasta Situación. Usa una agenda por día y box. El lector omite las líneas de RUT y teléfono.</p>
+        <h2>Copiar desde Medilink</h2>
+        <p>Selecciona la tabla desde Hora hasta Situación y copia con Ctrl + C. Puedes revisar la lectura antes de iniciar sesión.</p>
         <div class="pair">
           <label>Día de las citas<input id="dia" type="date" required min="2000-01-01" max="2099-12-31"></label>
-          <label>Agenda o box<input id="box" maxlength="12" placeholder="Ej. BOX2" pattern="[A-Za-z0-9]{1,12}" required></label>
+          <label>Agenda o box<input id="box" maxlength="12" value="GENERAL" pattern="[A-Za-z0-9]{1,12}" required></label>
         </div>
         <label>Especialidad de la agenda<select id="especialidad-agenda" required></select></label>
-        <div id="pegar" tabindex="0">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15v5h14v-5M12 16V3m-5 5 5-5 5 5"/></svg>
-          <strong>Pega la captura con Ctrl + V</strong>
-          <span>o arrastra una imagen PNG o JPG</span>
-          <button class="outline" id="elegir">Elegir imagen</button>
+        <label>Pegar tabla o texto · Ctrl + V<textarea id="texto" rows="4" autocomplete="off" spellcheck="false" placeholder="Hora   Paciente   RUT   Teléfono   Estado de la cita"></textarea></label>
+        <div id="pegar">
+          <button id="procesar">Leer texto</button>
+          <button class="outline" id="elegir">Subir captura</button>
           <input id="archivo" type="file" accept="image/png,image/jpeg,image/webp" hidden>
         </div>
+        <p class="sub">También puedes pegar una imagen. El texto conserva mejor los números. Para citas simultáneas, separa las agendas por código de box.</p>
         <div id="ocr" role="status"></div>
-        <label>Revisar hora, nombre y estado<textarea id="texto" rows="5" autocomplete="off" spellcheck="false" placeholder="09:00 Nombre Apellido | No asiste&#10;09:30 Nombre Apellido | Anulada"></textarea></label>
-        <p>Verifica las filas y corrige errores antes de agregar. Se excluyen las atendidas. Puedes escribir o pegar una fila por línea.</p>
-        <button id="crear">Agregar a la lista</button>
       </div>
       <div class="card">
-        <div class="row"><h2>Pacientes de la agenda</h2><button class="plain" id="vaciar">Vaciar lista</button></div>
-        <p>Los nombres y la imagen se quedan en esta pestaña. Al recargarla, salir o cerrarla se pierde la lista.</p>
-        <label>Buscar paciente<input id="buscar" type="search" autocomplete="off" placeholder="Nombre, hora o box"></label>
+        <div class="row"><h2>Pacientes del día</h2><button class="outline" id="abrir-dia">Abrir día</button></div>
+        <p>Selecciona una cita para registrar el motivo. Los contactos se guardan cifrados y quedan fuera de los indicadores y del CSV.</p>
+        <label>Buscar paciente<input id="buscar" type="search" autocomplete="off" spellcheck="false" placeholder="Nombre, RUT, teléfono u hora"></label>
         <div id="lista"></div>
+        <button class="plain" id="vaciar">Limpiar pantalla</button>
       </div>
+    </div>
+    <div id="revision" class="card" hidden>
+      <div class="row"><h2>Revisar antes de guardar</h2><label class="check"><input type="checkbox" id="todas"> Mostrar atendidas</label></div>
+      <p id="conteo"></p>
+      <p class="hint">Verifica los datos con Medilink. Corrige los números dudosos o déjalos en blanco. Solo se guardan las citas seleccionadas.</p>
+      <div id="filas" class="table"></div>
+      <div class="actions"><button id="cancelar" class="plain">Descartar lectura</button><button id="crear">Guardar selección</button></div>
     </div>
   </section>
   <section id="registro" aria-label="Encuesta de recepción">
@@ -80,7 +86,7 @@
               <label>Edad en años<select name="edad" required></select></label>
               <label>Especialidad<select name="especialidad" required></select></label>
             </div>
-            <p class="hint">Usa solo el código de la cita. Omite nombres, RUT, teléfonos y antecedentes clínicos.</p>
+            <p class="hint">Usa solo el código de la cita en el formulario. Los datos de contacto se administran en Agenda.</p>
           </fieldset>
           <fieldset class="card"><legend class="sr">Recuperación del cupo</legend>
             <h2><span class="step">2</span>¿Se recuperó el cupo?</h2>

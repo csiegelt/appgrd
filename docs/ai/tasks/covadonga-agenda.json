@@ -1,0 +1,49 @@
+{
+  "id": "covadonga-agenda",
+  "base_sha": "2478ef1790c315bf5208111dee3525749d600dec",
+  "objective": "Ampliar la agenda de Covadonga en feature/covadonga-encuesta a petición del usuario. Resolver la lectura de capturas pequeñas e importar directamente texto copiado de Medilink, guardar nombre, RUT y teléfonos para seguimiento y explicar la clave de recepción.",
+  "scope": [
+    "Nueva solicitud posterior a la versión aprobada. La agenda anterior no detectaba una tabla pequeña y descartaba los contactos. El usuario ahora pide persistencia de los datos del paciente. El cambio reemplaza la restricción anterior sobre nombres solo en memoria para las citas confirmadas.",
+    "Vista previa local de tabla, texto o imagen, con corrección humana. Aceptar filas multilínea, evitar repetir teléfonos y excluir atendidas. Revisar siempre los números del OCR. No hay extracción automática de edad, especialidad, fecha ni agenda profesional. Fecha y código de box por lote.",
+    "Confirmación y sesión para guardar o recuperar por día en el servidor de desarrollo local. Datos de contacto cifrados en tabla independiente de Supabase appcmst. Mantener encuestas e indicadores sin datos de contacto. Preservar las citas existentes.",
+    "Usar la migración aditiva 002 solo mediante npm run db:migrate. Añadir el identificador de la tarea al control de rama existente sin cambiar los permisos del revisor."
+  ],
+  "restrictions": [
+    "Sin push, merge, despliegue, carga de pacientes reales, borrado, reset ni cambios en otros proyectos. No enviar documentos, datos de pacientes, imágenes ni configuración privada al revisor. Solo código, documentación y evidencia sintética.",
+    "Perfil local con CLI oficial y clave compartida de recepción. Fuera de alcance publicación, cuentas individuales, sincronización con Medilink, edición de contactos ya guardados, lectura infalible de imágenes o cualquier cambio del aula."
+  ],
+  "previous_findings": [],
+  "files": [
+    "AGENTS.md",
+    "docs/ai/tasks/covadonga-agenda.json",
+    "docs/covadonga.md",
+    "css/covadonga.css",
+    "js/covadonga-agenda.js",
+    "js/covadonga-datos.js",
+    "js/covadonga-filas.js",
+    "js/covadonga-ocr.js",
+    "js/covadonga.js",
+    "lib/covadonga.mjs",
+    "lib/errors.mjs",
+    "lib/session-token.mjs",
+    "manual/covadonga/index.html",
+    "package.json",
+    "server.mjs",
+    "scripts/ai/review-claude.mjs",
+    "scripts/ai/review-core.mjs",
+    "scripts/covadonga-db.mjs",
+    "scripts/covadonga-ocr.mjs",
+    "supabase/covadonga/001_encuesta.sql",
+    "supabase/covadonga/002_agenda.sql",
+    "tests/covadonga-ui.test.mjs",
+    "tests/covadonga.test.mjs",
+    "tests/server.test.mjs",
+    "tests/ai-review.test.mjs"
+  ],
+  "tests": [
+    "tests/covadonga.test.mjs",
+    "tests/covadonga-ui.test.mjs",
+    "tests/server.test.mjs",
+    "tests/ai-review.test.mjs"
+  ]
+}

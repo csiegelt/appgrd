@@ -8,7 +8,7 @@ const mes = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'})
 const form=$('encuesta'), mensual=$('cierre'), field=k=>form.elements.namedItem(k);
 const textos={
   registro:['Seguimiento de citas','Registra una encuesta por cita, aunque no hayas logrado contacto.'],
-  agenda:['Agenda de pacientes','Pega la captura de Medilink, revisa las filas y selecciona la cita.'],
+  agenda:['Agenda de pacientes','Pega la tabla o una captura de Medilink, revisa los datos y selecciona las citas.'],
   indicadores:['Indicadores del proyecto','Consulta los motivos registrados por recepción y las tasas mensuales de Medilink.'],
   medilink:['Cierre de Medilink','Ingresa los totales del reporte mensual para calcular las tasas reales.']
 };
@@ -64,7 +64,7 @@ function asociar(r) {
 }
 form.onreset=()=>{asociar(null);queueMicrotask(condicionar);};
 $('desvincular').onclick=()=>form.reset();
-const turnos=agenda({puedeUsar:abierta,avisar:aviso,elegir(r){
+const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,elegir(r){
   form.reset();
   if(!r) return;
   asociar(r);
@@ -82,8 +82,11 @@ function controles() {
   $('salir').textContent=modo==='demo'?'Salir de prueba':'Cerrar sesión';
   for(const el of document.querySelectorAll('main button, main input, main select, main textarea')) {
     if(el.matches('[name="motivo"][value="confirmo"]')) continue;
-    el.disabled=ocupado||(!modo&&!!el.closest('#agenda,#encuesta,#cierre,#indicadores'));
+    if(el.matches('.persona')) continue;
+    el.disabled=ocupado||(!modo&&!!el.closest('#encuesta,#cierre,#indicadores'));
   }
+  $('agenda').inert=ocupado;
+  turnos.actualizarSeleccion();
   condicionar();
 }
 async function api(ruta,body) {
@@ -232,6 +235,7 @@ $('exportar').onclick=()=>{
 window.addEventListener('pagehide',limpiarPrivado);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 actualizar(datos);controles();
+if(location.hash==='#agenda') ir('agenda');
 operar(async()=>{
   try { const d=await api('panel');modo='equipo';actualizar(d);cargarMes(); }
   catch(e){if(e.status!==401)throw e;}
