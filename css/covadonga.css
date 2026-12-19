@@ -95,7 +95,7 @@ td:first-child,th:first-child{text-align:left;white-space:normal}
 #pegar button{margin-top:5px}
 #lista{margin-top:15px;display:grid;gap:10px}
 .paciente{border:1px solid var(--line);border-radius:12px;background:#fff;min-width:0}
-.paciente:has(>[aria-expanded=true]){border-color:#54a19a;box-shadow:0 3px 10px #0f3d4a12}
+.paciente:has(>.cabeza>[aria-expanded=true]){border-color:#54a19a;box-shadow:0 3px 10px #0f3d4a12}
 button.persona{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;border:0;border-radius:12px;color:var(--ink);padding:13px 15px;min-height:56px;overflow-wrap:anywhere}
 button.persona:hover{background:#f1faf9}
 .persona>span:first-child{display:grid;gap:2px;flex:1;min-width:0}
@@ -332,3 +332,27 @@ fieldset.adicional .chips{margin-top:8px}
   .cfg-tabla td:last-child::before{content:none}
   .cfg-tabla .acciones{justify-content:flex-start}
 }
+/* Encabezado de la tarjeta: el botón que despliega y, sin encuesta, «Asistió» de un clic */
+.cabeza{display:flex;align-items:center;min-width:0}
+.cabeza>.persona{flex:1;min-width:0}
+.llego{flex:none;margin:0 14px 0 0;padding:6px 14px;font-size:14px}
+@media(max-width:600px){.cabeza{flex-wrap:wrap}.cabeza>.persona{flex-basis:100%}.llego{margin:-4px 15px 12px}}
+/* Prestación: campo con lista agrupada por especialidad (reemplaza a la lista nativa) */
+.combo{min-width:0}
+.combo>label{display:block}
+.combo-caja{position:relative;margin-top:6px}
+.combo-caja input{margin-top:0;padding-right:46px}
+button.combo-abrir{position:absolute;top:1px;right:1px;bottom:1px;width:44px;min-height:0;padding:0;background:transparent;border:0;border-radius:0 7px 7px 0;display:grid;place-items:center}
+button.combo-abrir:hover{background:#f1faf9}
+.combo-abrir:after{content:'';width:8px;height:8px;border:solid var(--teal);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+.combo-abrir[aria-expanded=true]:after{transform:translateY(2px) rotate(-135deg)}
+.combo-lista{position:absolute;z-index:30;left:0;top:calc(100% + 4px);width:max(100%,300px);max-height:min(340px,60vh);overflow:auto;background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px #0f3d4a2e;padding:0 6px 6px}
+.combo-grupo{position:sticky;top:0;z-index:1;background:white;font-size:13px;font-weight:700;color:var(--muted);padding:10px 10px 4px}
+.combo-opcion{display:grid;gap:1px;padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--ink);font-size:15px}
+.combo-opcion small{font-size:13px;color:var(--muted)}
+.combo-opcion:hover,.combo-opcion.activa{background:#eaf6f4}
+.combo-opcion.activa{box-shadow:inset 0 0 0 2px #4fa9dd}
+.combo-opcion[aria-selected=true]>span{font-weight:650}
+.combo-opcion[aria-selected=true]>span:after{content:' ✓';color:var(--teal)}
+.combo-vacio{margin:0;padding:12px 10px 6px;font-size:14px}
+@media(max-width:600px){.combo-lista{width:100%}}

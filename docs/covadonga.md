@@ -72,15 +72,25 @@ registra únicamente en la encuesta.
    se abre con los datos guardados y **Guardar cambios** la actualiza. **Eliminar
    encuesta** la borra y la cita queda sin encuesta. En ambos casos los
    indicadores y las faltas previas se recalculan.
-   Si el paciente **asistió**, elige «Asistió» en Estado final (viene marcado si
-   Medilink dice «Atendido»): no se piden motivo ni recuperación del cupo y no
-   cuenta como falta ni para la reincidencia.
+   Si el paciente **asistió**, pulsa **✓ Asistió** en la tarjeta: queda registrado
+   sin llenar la encuesta (edad «Sin dato», con la especialidad y el profesional
+   de la agenda). Con la tarjeta desplegada, el botón guarda «Asistió» con lo ya
+   elegido en ella. Si hay una pregunta obligatoria para quienes asisten, la
+   tarjeta se despliega con «Asistió» elegido para responderla. También puedes
+   elegir «Asistió» en Estado final (viene marcado si Medilink dice «Atendido»):
+   no se piden motivo ni recuperación del cupo y no cuenta como falta ni para la
+   reincidencia.
    En cualquier estado puedes registrar el **profesional**, la **prestación** y
    su **valor** en pesos (opcionales). El profesional viene de la agenda y se
-   elige entre los de la especialidad. Las prestaciones sugeridas son las de
-   Configuración para esa especialidad, con su categoría y valor. Al elegir una
-   se propone su valor configurado o, si no tiene, el promedio registrado. Una
-   prestación escrita a mano se acepta, pero queda sin categoría. El valor se
+   elige entre los de la especialidad. La lista de prestaciones se agrupa según
+   la especialidad elegida: primero las suyas, luego las que se ofrecen en todas
+   y las escritas antes en esa especialidad, cada una con su categoría y valor.
+   Se abre completa al hacer clic o con la flecha, aunque ya haya una elegida, y
+   se filtra al escribir (↑ ↓ recorren, Enter elige, Escape cierra). Con
+   especialidad «Sin dato» se muestran todas agrupadas por especialidad, y la
+   prestación elegida fija la especialidad. Al elegir una se propone su valor
+   configurado o, si no tiene, el promedio registrado. Una prestación escrita a
+   mano se acepta, pero queda sin categoría. El valor se
    agrupa con puntos al escribir. No escribas datos del paciente en la prestación.
 9. **Limpiar pantalla** solo descarta los datos de la pestaña; lo guardado se conserva.
 
@@ -234,7 +244,10 @@ cuando dejes el equipo.
 
 ## App publicada en Vercel
 
-En Vercel la app no usa la CLI. Se conecta al pooler de Supabase con un usuario
+En Vercel la app no usa la CLI. La instancia conserva la conexión entre
+solicitudes; si el pooler la cerró por inactividad, se abre otra y la operación
+se reintenta una vez. Los registros de Vercel anotan la operación y el código de
+un error de base de datos, sin datos ni la consulta. Se conecta al pooler de Supabase con un usuario
 limitado, `appgrd_covadonga_app` (migración 003). Ese usuario lee y agrega
 filas en las tablas de Covadonga, no borra ni modifica citas de la agenda y no
 ve otras tablas del proyecto. Desde la migración 005 también corrige y elimina
@@ -342,6 +355,12 @@ quitar las protegidas y elimina una sin respuestas. La pregunta aparece en la
 tarjeta, se responde y su resultado se ve en el consolidado. En el modo de
 prueba revisa el Pareto con línea acumulada y las preguntas adicionales de
 ejemplo, y a 375 píxeles las preguntas y las tablas apiladas de Configuración.
+También elige prestaciones agrupadas por especialidad, cambia la elegida con el
+mouse y el teclado, filtra al escribir, fija la especialidad desde la prestación
+y marca «Asistió» de un clic con la tarjeta cerrada, desplegada y con una
+pregunta obligatoria pendiente. Una prueba unitaria comprueba que una conexión
+cerrada por el pooler se reintenta una sola vez con otra conexión y que los
+errores de la consulta no se repiten.
 Las pruebas usan datos ficticios y base en memoria. Las pruebas de interfaz se
 ejecutan desde `D:\` en mayúscula: con la ruta en minúscula el servidor local
 rechaza los archivos estáticos.

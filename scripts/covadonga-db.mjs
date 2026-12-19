@@ -167,14 +167,28 @@ export function statement(action, row) {
 // App publicada (Vercel): conexión al pooler de Supabase con el usuario limitado de la
 // migración 003. Sin sentencias preparadas (modo transacción) y una conexión por instancia.
 let cliente, clienteUrl;
-export async function queryUrl(url, sql) {
-  if (!cliente || clienteUrl !== url) {
-    const { default: postgres } = await import('postgres');
-    cliente = postgres(url, { prepare:false, max:1, idle_timeout:20, connect_timeout:10, ssl:'require', onnotice:()=>{} });
-    clienteUrl = url;
+// Errores de conexión (no de la consulta): conexión cerrada por el pooler, reiniciada o vencida.
+const deConexion = e => /^(CONNECTION_|CONNECT_TIMEOUT$|ECONNRESET$|EPIPE$|ETIMEDOUT$|EAI_AGAIN$|08|57P0[123]$)/.test(String(e?.code ?? ''));
+const crearCliente = async url => {
+  const { default: postgres } = await import('postgres');
+  return postgres(url, { prepare:false, max:1, idle_timeout:10, max_lifetime:300, connect_timeout:10, ssl:'require', onnotice:()=>{} });
+};
+// La instancia de Vercel conserva la conexión entre solicitudes; si quedó inactiva, el pooler de Supabase
+// puede haberla cerrado. Ante un error de conexión se abre otra y se reintenta una sola vez. Las escrituras
+// son seguras de repetir: usan «on conflict do nothing» o comparan con el estado previo.
+export async function queryUrl(url, sql, crear = crearCliente) {
+  for (let intento = 0; ; intento++) {
+    if (!cliente || clienteUrl !== url) { cliente = await crear(url); clienteUrl = url; }
+    try {
+      const [row] = await cliente.unsafe(sql);
+      return row.result;
+    } catch (e) {
+      if (intento > 0 || !deConexion(e)) throw e;
+      const viejo = cliente;
+      cliente = null;
+      viejo.end({ timeout:0 }).catch(() => {});
+    }
   }
-  const [row] = await cliente.unsafe(sql);
-  return row.result;
 }
 
 // Verificador SCRAM-SHA-256 (RFC 5802/7677): la contraseña nunca viaja ni queda en los registros

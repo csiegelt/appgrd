@@ -105,11 +105,12 @@
             </div>
             <label>Profesional<select name="profesional"></select></label>
             <div class="pair">
-              <label>Prestación<input name="prestacion" maxlength="60" list="prestaciones" spellcheck="false" placeholder="Ej. Consulta (opcional)" aria-describedby="prestacion-ayuda"></label>
+              <div class="combo"><label for="campo-prestacion">Prestación</label>
+                <div class="combo-caja"><input id="campo-prestacion" name="prestacion" maxlength="60" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="opciones-prestacion" autocomplete="off" spellcheck="false" placeholder="Ej. Consulta (opcional)" aria-describedby="prestacion-ayuda"><button type="button" class="combo-abrir" tabindex="-1" aria-label="Mostrar prestaciones" aria-controls="opciones-prestacion" aria-expanded="false"></button><div class="combo-lista" id="opciones-prestacion" role="listbox" aria-label="Prestaciones" hidden></div></div>
+              </div>
               <label>Valor<span class="fono prefijo"><span aria-hidden="true">$</span><input name="valor" inputmode="numeric" maxlength="11" placeholder="25.000 (opcional)" aria-label="Valor en pesos"></span></label>
             </div>
             <small id="prestacion-ayuda" class="ayuda" aria-live="polite"></small>
-            <datalist id="prestaciones"></datalist>
             <p class="hint manual">Usa solo el código de la cita en el formulario. Los datos de contacto se administran en Agenda.</p>
           </fieldset>
           <fieldset class="card" id="bloque-recuperacion"><legend class="sr">Recuperación del cupo</legend>

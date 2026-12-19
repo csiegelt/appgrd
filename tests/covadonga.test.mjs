@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
-import { run, statement, inspection, scram, acceso } from '../scripts/covadonga-db.mjs';
+import { run, statement, inspection, scram, acceso, queryUrl } from '../scripts/covadonga-db.mjs';
 import { covadongaAPI } from '../lib/covadonga.mjs';
 import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades, reincidencia, consolidar, hallazgos,
   itemCatalogo, editarCatalogo, catalogoInicial, prestacionesBase, configEncuesta, revisarPregunta, idsOrden, resumenRespuestas, opcionesSiNo,
@@ -128,6 +128,24 @@ test('preguntas de la encuesta: base con opciones protegidas, adicionales, respu
   assert.deepEqual([medio.n,medio.opciones.map(o=>o.nombre)],[0,['Llamada']]);
   assert.deepEqual([dias.n,dias.promedio,dias.promedioAsistio,dias.promedioFaltas,dias.minimo,dias.maximo],[3,8,8,null,4,10]);
   assert.deepEqual([comentario.n,comentario.faltas,comentario.opciones],[3,3,undefined]);
+});
+test('conexión cerrada por el pooler: se abre otra y se reintenta una sola vez; los errores de la consulta no se repiten',async()=>{
+  const cliente=(falla,cuenta)=>{const c={cerrado:false,unsafe:async()=>{cuenta.n++;if(falla)throw Object.assign(Error(falla.mensaje),{code:falla.code});return [{result:true}];},end:async()=>{c.cerrado=true;}};return c;};
+  for(const code of ['CONNECTION_CLOSED','ECONNRESET','08006','57P01']){
+    const creados=[], cuenta={n:0};
+    assert.equal(await queryUrl('postgres://prueba-'+code,'select 1',async()=>{const c=cliente(creados.length?null:{mensaje:'cerrada',code},cuenta);creados.push(c);return c;}),true,code);
+    assert.deepEqual([creados.length,cuenta.n,creados[0].cerrado],[2,2,true],code);
+  }
+  for(const [code,veces] of [['23514',1],['42501',1],['ECONNRESET',2]]){
+    const cuenta={n:0};
+    await assert.rejects(queryUrl('postgres://error-'+code,'select 1',async()=>cliente({mensaje:'falla '+code,code},cuenta)),new RegExp('falla '+code));
+    assert.equal(cuenta.n,veces,code);
+  }
+  // La conexión que funciona se reutiliza en la consulta siguiente.
+  let creados=0;const cuenta={n:0};
+  const crear=async()=>{creados++;return cliente(null,cuenta);};
+  await queryUrl('postgres://reutiliza','select 1',crear);await queryUrl('postgres://reutiliza','select 1',crear);
+  assert.deepEqual([creados,cuenta.n],[1,2]);
 });
 test('tasas globales ponderadas y ausencia de denominador',()=>{
   const t=tasas([{atendidas:8,nsp:2,anuladas:2},{atendidas:82,nsp:8,anuladas:8}]);

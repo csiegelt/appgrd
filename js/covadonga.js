@@ -2,6 +2,7 @@ import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, ana
   categorias, catalogoInicial, editarCatalogo, configEncuesta, seAplica, resumenRespuestas, aplicaPregunta, opcionesSiNo, porcentaje } from './covadonga-datos.js';
 import { agenda } from './covadonga-agenda.js';
 import { configuracion } from './covadonga-config.js';
+import { combo } from './covadonga-combo.js';
 
 const $ = id=>document.getElementById(id);
 const html = s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,8 +14,11 @@ const hoy = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'})
 const nombreMes = m=>{const [y,n]=m.split('-').map(Number);return new Date(y,n-1,1).toLocaleDateString('es-CL',{month:'short',year:'numeric'}).replace('.','');};
 const form=$('encuesta'), field=k=>form.elements.namedItem(k);
 // El formulario se traslada entre tarjetas y puede quedar fuera del documento: referencias directas.
-const botonGuardar=$('guardar'), ayudaCampo=$('prestacion-ayuda'), sugeridas=$('prestaciones');
+const botonGuardar=$('guardar'), ayudaCampo=$('prestacion-ayuda');
 const enForm=id=>form.querySelector('#'+id);
+// Prestación: lista agrupada por especialidad (ver gruposPrestacion).
+const prestacionCombo=combo({input:field('prestacion'),boton:form.querySelector('.combo-abrir'),lista:form.querySelector('#opciones-prestacion'),
+  grupos:gruposPrestacion,vacio:'Sin coincidencias. Se guarda tal como la escribas, sin categoría.',elegir:alElegirPrestacion});
 const textos={
   agenda:['Agenda del día','Carga los pacientes al iniciar el día, confirma las citas y registra la encuesta de quienes no asisten.'],
   indicadores:['Indicadores del proyecto','Motivos de inasistencia, reincidencia y tasas del período según las encuestas de recepción.'],
@@ -80,14 +84,14 @@ function condicionar() {
 }
 form.onchange=e=>{
   // La especialidad filtra los profesionales y las prestaciones sugeridas.
-  if(e.target===field('especialidad')){llenar(field('profesional'),profesionalesDe(field('especialidad').value),'Sin dato',false);sugerencias();}
+  if(e.target===field('especialidad')){llenar(field('profesional'),profesionalesDe(field('especialidad').value),'Sin dato',false);ayudaPrestacion();}
   condicionar();
 };
 function asociar(r) {
   seleccion=r;
   field('cita').readOnly=field('mes').readOnly=!!r;
 }
-form.onreset=()=>{asociar(null);valorAuto=false;botonGuardar.textContent='Guardar encuesta →';queueMicrotask(()=>{condicionar();ayudaPrestacion();});};
+form.onreset=()=>{asociar(null);valorAuto=false;prestacionCombo.cerrar();botonGuardar.textContent='Guardar encuesta →';queueMicrotask(()=>{condicionar();ayudaPrestacion();});};
 // El formulario de encuesta es único y solo se usa dentro de la tarjeta del paciente.
 const casa=$('registro'), limpiarForm=form.querySelector('[type=reset]');
 limpiarForm.textContent='Cerrar';
@@ -120,6 +124,21 @@ const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
   // Resumen en la tarjeta: nombre vigente del motivo y respuestas adicionales.
   motivo:c=>cfgEnc().nombreMotivo(c),
   respuestas:detalleRespuestas,
+  // Llegó a la cita: «Asistió» sin llenar la encuesta. Con la tarjeta desplegada usa lo ya escrito en ella.
+  asistio(r){
+    if(!abierta())return;
+    if(seleccion?.cita===r.cita){field('tipo').value='asistio';condicionar();return form.requestSubmit(botonGuardar);}
+    let row;
+    try{row=encuesta({cita:r.cita,mes:r.dia.slice(0,7),tipo:'asistio',edad:'Sin dato',especialidad:r.especialidad||'Sin dato',profesional:r.profesional||null,respuestas:{}},catalogo.preguntas);}
+    catch(err){
+      // Una pregunta obligatoria para quienes asisten: se abre la tarjeta con «Asistió» elegido.
+      turnos.desplegar(r.cita);field('tipo').value='asistio';condicionar();
+      aviso(err.message+' Complétala en la tarjeta y guarda.',true);
+      enForm('adicionales').querySelector('fieldset.adicional:not(:disabled) [name]')?.focus();
+      return;
+    }
+    guardarEncuesta(r,row,true);
+  },
   eliminar(r){
     if(!abierta()||!confirm(`¿Eliminar la encuesta de ${r.nombre} (${r.hora})? La cita queda sin encuesta y los indicadores se recalculan.`))return;
     operar(async()=>{
@@ -298,20 +317,47 @@ function poblar(){
 function sugerencias(){
   historial=new Map();
   for(const r of datos.encuestas)if(r.prestacion){
-    const k=r.prestacion.toLowerCase(), p=historial.get(k)||{nombre:r.prestacion,suma:0,n:0};
-    p.suma+=r.valor||0;p.n+=r.con_valor||0;historial.set(k,p);
+    const k=r.prestacion.toLowerCase(), p=historial.get(k)||{nombre:r.prestacion,suma:0,n:0,especialidades:new Set()};
+    p.suma+=r.valor||0;p.n+=r.con_valor||0;p.especialidades.add(String(r.especialidad||'').toLowerCase());historial.set(k,p);
   }
-  const e=especialidadDe(field('especialidad').value);
-  const propias=catalogo.prestaciones.filter(p=>p.activo&&(p.especialidad_id===null||!e||p.especialidad_id===e.id));
-  const otras=[...historial.values()].filter(h=>!prestacionDe(h.nombre));
-  sugeridas.replaceChildren(...[...propias.map(p=>[p.nombre,categorias[p.categoria]+(p.valor===null?'':' · '+pesos(p.valor))]),
-    ...otras.map(h=>[h.nombre,'Registrada antes'])].sort((a,b)=>a[0].localeCompare(b[0],'es'))
-    .map(([value,label])=>Object.assign(document.createElement('option'),{value,label})));
+  ayudaPrestacion();
+}
+const nombreEspDe=id=>catalogo.especialidades.find(e=>e.id===id)?.nombre||'';
+// «Sin dato» no filtra: equivale a no tener especialidad elegida.
+const espElegida=()=>{const v=field('especialidad').value;return v&&v!=='Sin dato'?especialidadDe(v):undefined;};
+// Grupos de la lista: la especialidad elegida, las que se ofrecen en todas y las escritas antes
+// fuera de Configuración en esa especialidad. Sin especialidad, todas agrupadas por especialidad.
+function gruposPrestacion(){
+  const e=espElegida(), activas=catalogo.prestaciones.filter(p=>p.activo);
+  const alfa=l=>l.sort((a,b)=>a.valor.localeCompare(b.valor,'es'));
+  const opcion=p=>({valor:p.nombre,detalle:categorias[p.categoria]+' · '+(p.valor===null?'sin valor':pesos(p.valor))});
+  const generales={titulo:'Todas las especialidades',opciones:alfa(activas.filter(p=>p.especialidad_id===null).map(opcion))};
+  const antes={titulo:'Registradas antes, fuera de Configuración',opciones:alfa([...historial.values()]
+    .filter(h=>!prestacionDe(h.nombre)&&(!e||h.especialidades.has(e.nombre.toLowerCase())))
+    .map(h=>({valor:h.nombre,detalle:h.n?'Valor promedio '+pesos(Math.round(h.suma/h.n)):'Sin valor registrado'})))};
+  if(e)return [{titulo:e.nombre,opciones:alfa(activas.filter(p=>p.especialidad_id===e.id).map(opcion))},generales,antes];
+  const por=new Map();
+  for(const p of activas)if(p.especialidad_id!==null){const t=nombreEspDe(p.especialidad_id);por.set(t,[...(por.get(t)||[]),opcion(p)]);}
+  return [...[...por].sort((a,b)=>a[0].localeCompare(b[0],'es')).map(([titulo,l])=>({titulo,opciones:alfa(l)})),generales,antes];
+}
+// Al elegir una prestación de otra especialidad sin especialidad elegida, la encuesta toma esa especialidad.
+function alElegirPrestacion(v){
+  const p=prestacionDe(v), destino=p&&nombreEspDe(p.especialidad_id);
+  if(!destino||espElegida())return;
+  asegurar(field('especialidad'),destino);
+  llenar(field('profesional'),profesionalesDe(destino),'Sin dato',false);
+  ayudaPrestacion();
 }
 function ayudaPrestacion(){
-  const v=field('prestacion').value.trim(), p=prestacionDe(v);
-  ayudaCampo.textContent=!v?'':p?categorias[p.categoria]+(p.valor===null?' · sin valor en Configuración':' · valor de Configuración '+pesos(p.valor))
-    :'No está en Configuración: se guarda sin categoría.';
+  const v=field('prestacion').value.trim(), p=prestacionDe(v), e=espElegida();
+  if(!v){
+    // Sin prestación escrita: cuántas ofrece la especialidad elegida, para que el filtro se note.
+    const propias=e?catalogo.prestaciones.filter(p=>p.activo&&p.especialidad_id===e.id).length:0, generales=catalogo.prestaciones.filter(p=>p.activo&&p.especialidad_id===null).length;
+    return ayudaCampo.textContent=e?`${propias} de ${e.nombre}${generales?` y ${generales} para todas las especialidades`:''}.`:'';
+  }
+  if(!p)return ayudaCampo.textContent='No está en Configuración: se guarda sin categoría.';
+  const otra=p.especialidad_id!==null&&e&&p.especialidad_id!==e.id?` · Es de ${nombreEspDe(p.especialidad_id)}, no de ${e.nombre}.`:'';
+  ayudaCampo.textContent=categorias[p.categoria]+(p.valor===null?' · sin valor en Configuración':' · valor de Configuración '+pesos(p.valor))+otra;
 }
 // Al elegir una prestación se propone su valor: el de Configuración o, si no lo tiene, el promedio registrado.
 field('prestacion').addEventListener('input',ayudaPrestacion);
@@ -443,11 +489,15 @@ form.onsubmit=e=>{
   if(!seleccion) return aviso('Despliega la tarjeta de un paciente en Agenda para registrar su encuesta.',true);
   let row;
   try {row=encuesta({...Object.fromEntries(new FormData(form)),respuestas:leerAdicionales(true)},catalogo.preguntas);}catch(err){return aviso(err.message,true);}
-  // La tarjeta muestra el resultado sin mover la página. Si la cita ya tenía encuesta, se corrige esa.
-  const paciente=seleccion, edicion=paciente.hecha, categoria=prestacionDe(row.prestacion)?.categoria||null;
+  guardarEncuesta(seleccion,row);
+};
+// La tarjeta muestra el resultado sin mover la página. Si la cita ya tenía encuesta, se corrige esa.
+// rapida: «Asistió» marcado desde el encabezado de la tarjeta, sin abrir la encuesta.
+function guardarEncuesta(paciente,row,rapida=false){
+  const edicion=paciente.hecha, categoria=prestacionDe(row.prestacion)?.categoria||null;
   const guardado={...row,categoria};delete guardado.cita;delete guardado.mes;
   let guardada=false;
-  operar(async()=>{
+  return operar(async()=>{
     if(modo==='demo'){
       const previa=datos.encuestas.find(r=>r.cita===row.cita), evento=datos.reincidencia.find(e=>e.cita===row.cita);
       if(previa&&!edicion) return aviso('Esta cita ya tiene una encuesta.',true);
@@ -458,13 +508,16 @@ form.onsubmit=e=>{
     } else await api(edicion?'registros/editar':'encuestas',row);
     guardada=true;
     turnos.marcar(paciente,guardado);
-    form.reset();
+    // El formulario puede estar abierto en otra tarjeta: solo se limpia si era el de esta cita.
+    if(!rapida||seleccion?.cita===paciente.cita)form.reset();
     // Una corrección puede cambiar las faltas previas de otras citas del paciente.
     if(edicion){config.invalidar();try{await turnos.recargar();}catch{}}
-    try {await refrescar();aviso(edicion?'Cambios guardados. Los indicadores se recalcularon.':modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.',false,false);}
+    const listo=rapida?`${paciente.nombre} quedó como «Asistió». Para agregar la prestación, despliega la tarjeta y edita la encuesta.`
+      :edicion?'Cambios guardados. Los indicadores se recalcularon.':modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.';
+    try {await refrescar();aviso(listo,false,false);}
     catch{aviso('Encuesta guardada. Actualiza los indicadores para ver el cambio.',true);}
-  }).then(()=>{if(guardada)turnos.enfocar();});
-};
+  }).then(()=>{if(guardada)turnos.enfocar(rapida?paciente.cita:undefined);});
+}
 
 const tabla=(cols,rows)=>`<div class="table"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const vacio='<p class="empty">Sin registros para esta selección.</p>';

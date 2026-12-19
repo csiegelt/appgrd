@@ -125,6 +125,32 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal(await page.$eval('[name=tipo]',e=>e.value),'nsp');
   assert.match(await page.$eval('[name=cita]',e=>e.value),new RegExp('^AG-'+proximo+'-TEST1-0915-[A-Z2-9]{6}$'));
   await shot('agenda');
+  // Prestación: lista agrupada por la especialidad de la cita, que se vuelve a abrir completa aunque ya haya una elegida.
+  const gruposPrestacion=()=>page.$$eval('#opciones-prestacion .combo-grupo',e=>e.map(x=>x.textContent));
+  const opcionesPrestacion=()=>page.$$eval('#opciones-prestacion [role=option] span',e=>e.map(x=>x.textContent));
+  const prestacionElegida=()=>page.$eval('[name=prestacion]',e=>e.value);
+  assert.equal(await page.$eval('#prestacion-ayuda',e=>e.textContent),'6 de Cardiología y 4 para todas las especialidades.');
+  await page.click('[name=prestacion]');
+  assert.deepEqual(await gruposPrestacion(),['Cardiología','Todas las especialidades']);
+  assert.deepEqual((await opcionesPrestacion()).slice(0,3),['Consulta cardiología','Ecocardiograma','Electrocardiograma']);
+  assert.equal((await opcionesPrestacion()).length,10);
+  assert.equal(await page.$eval('[name=prestacion]',e=>e.getAttribute('aria-expanded')),'true');
+  await (await page.$$('#opciones-prestacion [role=option]'))[1].click();
+  assert.equal(await prestacionElegida(),'Ecocardiograma');
+  assert.equal(await page.$eval('#opciones-prestacion',e=>e.hidden),true);
+  await page.click('.combo-abrir');
+  assert.equal((await opcionesPrestacion()).length,10);
+  assert.deepEqual(await page.$$eval('#opciones-prestacion [aria-selected=true] span',e=>e.map(x=>x.textContent)),['Ecocardiograma']);
+  await shot('prestacion-lista');
+  await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
+  assert.equal(await prestacionElegida(),'Electrocardiograma');
+  // Al escribir se filtra; Escape cierra.
+  await page.$eval('[name=prestacion]',e=>{e.value='';});
+  await page.type('[name=prestacion]','HOLTER');
+  assert.deepEqual(await opcionesPrestacion(),['Holter de presión arterial','Holter de ritmo 24 h']);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval('#opciones-prestacion',e=>e.hidden),true);
+  await page.$eval('[name=prestacion]',e=>{e.value='';e.dispatchEvent(new Event('input'));});
   // Prestación y valor en pesos, con separador de miles al escribir.
   await page.type('[name=prestacion]','Consulta cardiología');await page.type('[name=valor]','25000');
   assert.equal(await page.$eval('[name=valor]',e=>e.value),'25.000');
@@ -303,6 +329,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   // Sí o no, opcional y en todas las encuestas: sin editor de opciones.
   await page.type(pq+' [name=nombre]','¿Se envió recordatorio?');
   await page.select(pq+' [name=tipo]','si_no');
+  await page.click(pq+' [name=obligatoria]');
   assert.equal(await page.$eval(pq+' [data-opciones]',e=>e.hidden),true);
   await page.click(pq+' [data-guardar]');
   await listo('«¿Se envió recordatorio?» quedó agregada a la encuesta.');
@@ -361,7 +388,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.deepEqual(await page.$$eval('[name=profesional] option',o=>o.map(x=>x.value)),['','Dra. Ana Ejemplo']);
   await page.select('[name=profesional]','Dra. Ana Ejemplo');
   // La pregunta adicional aparece en la tarjeta como paso 2 cuando asistió, después de la prestación.
-  assert.deepEqual(await page.$$eval('#encuesta fieldset.adicional legend',e=>e.map(x=>x.textContent)),['¿Se envió recordatorio? (opcional)']);
+  assert.deepEqual(await page.$$eval('#encuesta fieldset.adicional legend',e=>e.map(x=>x.textContent)),['¿Se envió recordatorio?']);
   assert.equal(await page.$eval('#paso-adicionales',e=>e.textContent),'2');
   await page.click('#encuesta fieldset.adicional [value=si]');
   await shot('editar-encuesta');
@@ -405,7 +432,42 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.waitForSelector('.cuerpo #encuesta');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,'tarjeta desplegada');
   await shot('movil-agenda');
+  // En el celular el botón «Asistió» baja a su propia línea y el nombre conserva el ancho de la tarjeta.
+  assert.ok(await page.$$eval('.cabeza:has(.llego) .persona',e=>e.length>0&&e.every(x=>x.getBoundingClientRect().width>300)));
   assert.equal(sql.filter(q=>q.startsWith('with written')).length,7);
+  // «Asistió» de un clic con la tarjeta desplegada: usa lo elegido en ella. Sin especialidad, la lista muestra
+  // todas agrupadas y la prestación elegida fija su especialidad.
+  await page.select('#encuesta [name=especialidad]','Sin dato');
+  assert.equal(await page.$eval('#prestacion-ayuda',e=>e.textContent),'');
+  await page.click('#encuesta .combo-abrir');
+  const todos=await gruposPrestacion();
+  assert.deepEqual([todos.includes('Kinesiología'),todos.at(-1),todos.length>10],[true,'Todas las especialidades',true]);
+  const opcion=await page.$$eval('#opciones-prestacion [role=option] span',e=>e.findIndex(x=>x.textContent==='Sesión de kinesiología'));
+  await (await page.$$('#opciones-prestacion [role=option]'))[opcion].click();
+  assert.equal(await page.$eval('#encuesta [name=especialidad]',e=>e.value),'Kinesiología');
+  const tarjetaDe=(nombre,sel)=>page.$$eval('.paciente',(c,n,q)=>{const t=c.find(x=>x.querySelector('.persona').textContent.includes(n));return q?t.querySelector(q)?.textContent??null:t.className;},nombre,sel);
+  const llego=nombre=>page.$$eval('.paciente',(c,n)=>c.find(x=>x.querySelector('.persona').textContent.includes(n)).querySelector('.llego').click(),nombre);
+  // La pregunta obligatoria detiene el guardado hasta responderla.
+  await llego('Ejemplo Movil');
+  assert.equal(await page.$eval('[name=tipo]',e=>e.value),'asistio');
+  assert.equal(await page.$eval('#encuesta fieldset.adicional input',e=>e.validity.valueMissing),true);
+  assert.equal(await tarjetaDe('Ejemplo Movil'),'paciente');
+  await page.click('#encuesta fieldset.adicional [value=no]');
+  await llego('Ejemplo Movil');
+  await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('Encuesta guardada'));
+  assert.match(await tarjetaDe('Ejemplo Movil','.cuerpo'),/Estado final: Asistió · Prestación: Sesión de kinesiología · Se envió recordatorio: No\./);
+  assert.equal(await tarjetaDe('Ejemplo Movil','.llego'),null);
+  // Con la tarjeta cerrada y una pregunta obligatoria: se despliega con «Asistió» elegido y el foco en la pregunta.
+  await llego('Ejemplo Dos');
+  await page.waitForSelector('.cuerpo #encuesta.en-tarjeta');
+  assert.equal(await page.$eval('#mensaje',e=>e.textContent),'Responde «¿Se envió recordatorio?». Complétala en la tarjeta y guarda.');
+  assert.equal(await page.$eval('[name=tipo]',e=>e.value),'asistio');
+  assert.equal(await page.evaluate(()=>!!document.activeElement.closest('fieldset.adicional')),true);
+  await page.click('#encuesta fieldset.adicional [value=si]');await page.click('#guardar');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.paciente')].find(x=>x.textContent.includes('Ejemplo Dos')).classList.contains('hecha'));
+  assert.equal(await tarjetaDe('Ejemplo Dos','.marca'),'Asistió ✓');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,'asistió en el celular');
+  await shot('movil-asistio');
   // Sin configuración de Supabase: aviso de conexión pendiente y modo de prueba.
   const local=await startServer(0,{env:{},usageFile:null});
   t.after(()=>new Promise(done=>local.close(done)));
@@ -430,6 +492,18 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   assert.equal((await page.$$('#respuestas-mes .metrics.mini > div')).length,3);
   await page.$eval('#respuestas-mes',e=>e.scrollIntoView());
   await page.screenshot({path:'test-results/covadonga-demo-preguntas.png'});
+  // «Asistió» de un clic con la tarjeta cerrada: sin preguntas obligatorias se guarda de inmediato.
+  await page.click('nav [data-go=agenda]');
+  await page.$eval('#nuevo [name=hora]',e=>e.value='08:30');
+  await page.type('#nuevo [name=nombre]','Prueba Rapida');
+  await page.click('#agregar');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.persona')].some(b=>b.textContent.includes('Prueba Rapida')));
+  assert.equal(await page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Prueba Rapida')).querySelector('.llego').getAttribute('aria-label')),'Marcar que asistió: Prueba Rapida, 08:30');
+  await shot('demo-agenda');
+  await page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Prueba Rapida')).querySelector('.llego').click());
+  await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.startsWith('Prueba Rapida quedó como «Asistió».'));
+  assert.equal(await page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Prueba Rapida')).querySelector('.marca').textContent),'Asistió ✓');
+  assert.equal(await page.evaluate(()=>document.activeElement.textContent.includes('Prueba Rapida')),true);
   // App publicada (respuestas simuladas): pide la clave, avisa si es incorrecta, entra y cierra sesión.
   const publicada=await browser.newPage();
   publicada.setDefaultTimeout(12000);

@@ -15,7 +15,7 @@ const celda = (tag, text) => {
 // encuesta: abrir(r, lugar) prepara el formulario único dentro de la tarjeta (con los datos
 // guardados si se está editando), mover(lugar) lo traslada sin perder lo escrito, cerrar() lo
 // devuelve a su lugar y eliminar(r) borra la encuesta registrada de la cita. motivo(c) y respuestas(e)
-// entregan los textos vigentes para el resumen de la tarjeta.
+// entregan los textos vigentes para el resumen de la tarjeta. asistio(r) registra «Asistió» sin encuesta.
 export function agenda({encuesta, modo, operar, api, avisar}) {
   // abierto: día cuya lista se consultó. La agenda no guarda estados; el estado final viene de la encuesta.
   // desplegada: cita con la tarjeta abierta. preparada: cita cargada en el formulario.
@@ -48,8 +48,19 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       desplegada=abierta?null:r.cita;editando=null;render();
       const actual=$('lista').querySelector(`[data-cita="${r.cita}"]`);
       actual?.focus();
-      if(desplegada)actual?.parentElement.scrollIntoView({block:'nearest'});
+      if(desplegada)actual?.closest('.paciente').scrollIntoView({block:'nearest'});
     };
+    // Si el paciente llegó no hace falta la encuesta: un clic registra «Asistió».
+    const cabeza=celda('div');
+    cabeza.className='cabeza';cabeza.append(head);
+    if(!r.hecha){
+      const llego=celda('button','✓ Asistió');
+      llego.type='button';llego.className='outline llego';
+      llego.setAttribute('aria-label',`Marcar que asistió: ${r.nombre}, ${r.hora}`);
+      llego.title='Llegó a la cita: registra «Asistió» sin llenar la encuesta';
+      llego.onclick=()=>encuesta.asistio(r);
+      cabeza.append(llego);
+    }
     body.className='cuerpo';body.hidden=!abierta;
     const contacto=celda('p',`RUT ${r.rut||'sin dato'} · Teléfono `);
     contacto.className='contacto';
@@ -74,7 +85,7 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       botones.append(cambiar,borrar);
       body.append(botones);
     }
-    card.append(head,body);
+    card.append(cabeza,body);
     return card;
   }
   function render() {
@@ -103,7 +114,7 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
     // Al llegar desde Configuración, la tarjeta elegida queda a la vista.
     if(enfocar){
       const card=$('lista').querySelector(`[data-cita="${enfocar}"]`);
-      if(card){enfocar=null;card.parentElement.scrollIntoView({block:'start'});card.focus({preventScroll:true});}
+      if(card){enfocar=null;card.closest('.paciente').scrollIntoView({block:'start'});card.focus({preventScroll:true});}
     }
   }
   function actualizarSeleccion(){
@@ -322,5 +333,8 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       render();
     },
     cerrar(){if(desplegada){desplegada=null;editando=null;render();}},
-    enfocar(){$('lista').querySelector('[aria-expanded=true]')?.focus();}};
+    // Despliega la tarjeta de la cita con su encuesta lista para completar.
+    desplegar(cita){desplegada=cita;editando=null;render();$('lista').querySelector(`[data-cita="${cita}"]`)?.closest('.paciente').scrollIntoView({block:'nearest'});},
+    // Foco en la tarjeta indicada o, si no, en la desplegada.
+    enfocar(cita){$('lista').querySelector(cita?`[data-cita="${cita}"]`:'[aria-expanded=true]')?.focus();}};
 }
