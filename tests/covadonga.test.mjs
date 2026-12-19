@@ -109,6 +109,11 @@ test('app publicada: clave de recepción, sesión firmada y variables faltantes 
       !e.message.includes('x'.repeat(43))&&!e.message.includes('clave de prueba')&&!e.message.includes(config.APPGRD_DB_REF));
   }
   assert.equal(consultas,1);
+  // Valores pegados con espacios, comillas o la línea completa del .env también sirven.
+  const pegado=crear({...env,APPGRD_DB_REF:' APPGRD_DB_REF='+config.APPGRD_DB_REF+'\n',COVADONGA_DB:'"url" ',COVADONGA_DATABASE_URL:"'"+url+"'"});
+  await assert.rejects(llamar('panel',{app:pegado}),{status:401,code:'LOGIN'});
+  await assert.rejects(llamar('panel',{app:crear({...env,APPGRD_DB_REF:'ab cd',COVADONGA_DB:'cli'})}),
+    e=>/APPGRD_DB_REF \(20 letras minúsculas; hoy tiene 5 caracteres, con espacios\)/.test(e.message)&&/COVADONGA_DB=url \(hoy dice «cli»\)/.test(e.message)&&/se revisa después de APPGRD_DB_REF/.test(e.message));
 });
 const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
 const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};
