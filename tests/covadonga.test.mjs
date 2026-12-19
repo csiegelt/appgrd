@@ -104,7 +104,7 @@ test('app publicada: clave de recepción, sesión firmada y variables faltantes 
   // Configuración incompleta en Vercel: indica el nombre de la variable, nunca su valor.
   for(const [cambio,falta] of [[{COVADONGA_DATABASE_URL:url.replace('appgrd_covadonga_app.','postgres.')},/COVADONGA_DATABASE_URL/],
     [{COVADONGA_DATABASE_URL:url.replace(':6543',':5432')},/COVADONGA_DATABASE_URL/],[{COVADONGA_PASSWORD:'corta'},/COVADONGA_PASSWORD/],
-    [{COVADONGA_DB:'cli'},/COVADONGA_DB=url/],[{COVADONGA_CITA_KEY:''},/COVADONGA_CITA_KEY/],[{APPGRD_DB_PROJECT:''},/APPGRD_DB_PROJECT=appcmst/]]){
+    [{APPGRD_DB_REF:'b'.repeat(20)},/COVADONGA_DATABASE_URL/],[{COVADONGA_CITA_KEY:''},/COVADONGA_CITA_KEY/],[{APPGRD_DB_PROJECT:''},/APPGRD_DB_PROJECT=appcmst/]]){
     await assert.rejects(llamar('panel',{app:crear({...env,...cambio})}),e=>e.status===503&&e.code==='CONFIG'&&falta.test(e.message)&&
       !e.message.includes('x'.repeat(43))&&!e.message.includes('clave de prueba')&&!e.message.includes(config.APPGRD_DB_REF));
   }
@@ -112,8 +112,13 @@ test('app publicada: clave de recepción, sesión firmada y variables faltantes 
   // Valores pegados con espacios, comillas o la línea completa del .env también sirven.
   const pegado=crear({...env,APPGRD_DB_REF:' APPGRD_DB_REF='+config.APPGRD_DB_REF+'\n',COVADONGA_DB:'"url" ',COVADONGA_DATABASE_URL:"'"+url+"'"});
   await assert.rejects(llamar('panel',{app:pegado}),{status:401,code:'LOGIN'});
-  await assert.rejects(llamar('panel',{app:crear({...env,APPGRD_DB_REF:'ab cd',COVADONGA_DB:'cli'})}),
-    e=>/APPGRD_DB_REF \(20 letras minúsculas; hoy tiene 5 caracteres, con espacios\)/.test(e.message)&&/COVADONGA_DB=url \(hoy dice «cli»\)/.test(e.message)&&/se revisa después de APPGRD_DB_REF/.test(e.message));
+  await assert.rejects(llamar('panel',{app:crear({...env,APPGRD_DB_REF:'ab cd'})}),
+    e=>/APPGRD_DB_REF \(20 letras minúsculas; hoy tiene 5 caracteres, con espacios; también puedes borrarla\)/.test(e.message));
+  // Sin APPGRD_DB_REF ni COVADONGA_DB (vacías en el panel): la referencia sale de la URL y el modo se deduce.
+  for(const vacias of [{APPGRD_DB_REF:'',COVADONGA_DB:''},{APPGRD_DB_REF:undefined,COVADONGA_DB:'cli'}])
+    await assert.rejects(llamar('panel',{app:crear({...env,...vacias})}),{status:401,code:'LOGIN'});
+  // Fuera de Vercel la referencia nunca se deduce: el modo local sigue exigiendo APPGRD_DB_REF.
+  await assert.rejects(covadongaAPI({env:{...config,APPGRD_DB_REF:'',COVADONGA_DATABASE_URL:url},json:()=>{},readJSON:async()=>({}),query:async()=>{throw Error('no');}})({method:'GET',headers:{}},{},'panel'),{status:503,code:'CONFIG'});
 });
 const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
 const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};

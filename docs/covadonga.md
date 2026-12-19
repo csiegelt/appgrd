@@ -169,12 +169,13 @@ Pasos, una sola vez:
    |---|---|---|
    | `APPGRD_DB_PROJECT` | Config | `appcmst` |
    | `APPGRD_DB_PREFIX` | Config | `appgrd_` |
-   | `APPGRD_DB_REF` | Config | la referencia de `.env` |
-   | `COVADONGA_DB` | Config | `url` (en el equipo local sigue siendo `cli`) |
    | `COVADONGA_DATABASE_URL` | Secret | la de `.local/appcmst/.env` |
    | `COVADONGA_CITA_KEY` | Secret | **la misma** de `.local/appcmst/.env`; con otra no se leen los contactos guardados |
    | `COVADONGA_PASSWORD` | Secret | la clave de recepción que elijas, de 12 caracteres o más |
 
+   `APPGRD_DB_REF` y `COVADONGA_DB` no hacen falta en Vercel: la referencia va dentro
+   de la URL del usuario limitado y el modo se deduce. Si defines `APPGRD_DB_REF`,
+   debe coincidir con la de la URL.
 3. Vuelve a desplegar: los cambios de variables se aplican en el siguiente
    despliegue. Si falta algo, la página indica qué variable revisar (solo el
    nombre, nunca el valor).
