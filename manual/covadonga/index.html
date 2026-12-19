@@ -11,10 +11,10 @@
 <body>
 <header>
   <div class="wrap head">
-    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="currentColor"/><path d="M7 21h8l4-10 4 18 4-8h6" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/></svg>Covadonga</div>
+    <div class="brand"><img src="logo-covadonga.png" width="153" height="50" alt="Edificio Clínico Covadonga"></div>
     <nav aria-label="Seguimiento de citas">
-      <button data-go="agenda"><svg><use href="#i-calendar"/></svg>Agenda</button>
-      <button data-go="registro" aria-current="page"><svg><use href="#i-survey"/></svg>Encuesta</button>
+      <button data-go="agenda" aria-current="page"><svg><use href="#i-calendar"/></svg>Agenda</button>
+      <button data-go="registro"><svg><use href="#i-survey"/></svg>Encuesta</button>
       <button data-go="indicadores"><svg><use href="#i-chart"/></svg>Indicadores</button>
       <button data-go="medilink">Medilink</button>
     </nav>
@@ -23,28 +23,32 @@
 </header>
 <main class="wrap">
   <div class="intro">
-    <div><div class="eyebrow">Centro médico · Recepción</div><h1 id="titulo">Seguimiento de citas</h1><p id="bajada">Registra una encuesta por cita, aunque no hayas logrado contacto.</p></div>
-    <div class="tools"><span id="estado">Comprobando acceso…</span><button class="outline" id="salir" hidden>Salir</button></div>
+    <div><div class="eyebrow">Centro médico · Recepción</div><h1 id="titulo">Agenda del día</h1><p id="bajada">Carga los pacientes al iniciar el día, confirma las citas y registra la encuesta de quienes no asisten.</p></div>
+    <div class="tools"><span id="estado">Conectando con Supabase…</span><button class="outline" id="salir" hidden>Salir</button></div>
   </div>
   <div id="acceso" class="notice" hidden>
-    <div><strong id="acceso-titulo">Acceso del equipo</strong><p id="acceso-texto">La clave de recepción protege los contactos y las encuestas.</p>
-      <details><summary>¿Dónde encuentro la clave?</summary><p>En este equipo, abre <code>.local/appcmst/.env</code> dentro de appGRD. Usa solo el valor de <code>COVADONGA_PASSWORD</code>. Mantén el archivo privado.</p></details></div>
-    <form id="login"><label><span class="sr">Clave de recepción</span><input name="password" type="password" autocomplete="current-password" required placeholder="Clave de recepción"></label><button>Ingresar</button></form>
-    <button class="outline" id="demo">Probar con ejemplos</button>
+    <div><strong id="acceso-titulo">Sin conexión con Supabase</strong><p id="acceso-texto">No se pudo consultar la base. Comprueba la conexión a internet y la sesión de la CLI de Supabase, y reintenta.</p></div>
+    <div class="row"><button id="reconectar">Reintentar</button><button class="outline" id="demo">Probar con ejemplos</button></div>
   </div>
   <div class="notice trial" id="aviso-demo" hidden>Modo de prueba con datos ficticios. Los cambios se pierden al salir. No ingreses datos reales.</div>
   <div role="status" id="mensaje" tabindex="-1"></div>
-  <section id="agenda" hidden aria-label="Agenda de recepción">
-    <div class="columns">
+  <section id="agenda" aria-label="Agenda de recepción">
+    <ol class="flujo" aria-label="Pasos del día">
+      <li><b>1</b><span><strong>Ingresa los pacientes</strong>Al iniciar el día pega la tabla de Medilink. Agrega de a uno a quienes lleguen después.</span></li>
+      <li><b>2</b><span><strong>Confirma las citas</strong>Despliega la tarjeta del paciente para ver su RUT y teléfono.</span></li>
+      <li><b>3</b><span><strong>Registra la encuesta</strong>Si no asiste o anula, completa la encuesta en la misma tarjeta con el estado final.</span></li>
+    </ol>
+    <div class="card dia-agenda">
+      <label>Día de las citas<input id="dia" type="date" required min="2000-01-01" max="2099-12-31"></label>
+      <label>Agenda o box<input id="box" maxlength="12" value="GENERAL" pattern="[A-Za-z0-9]{1,12}" required></label>
+      <label>Especialidad de la agenda<select id="especialidad-agenda" required></select></label>
+      <button class="outline" id="abrir-dia">Abrir día</button>
+    </div>
+    <div class="split ingreso">
       <div class="card">
-        <h2>Copiar desde Medilink</h2>
-        <p>Selecciona la tabla desde Hora hasta Situación y copia con Ctrl + C. Puedes revisar la lectura antes de iniciar sesión.</p>
-        <div class="pair">
-          <label>Día de las citas<input id="dia" type="date" required min="2000-01-01" max="2099-12-31"></label>
-          <label>Agenda o box<input id="box" maxlength="12" value="GENERAL" pattern="[A-Za-z0-9]{1,12}" required></label>
-        </div>
-        <label>Especialidad de la agenda<select id="especialidad-agenda" required></select></label>
-        <label>Pegar tabla o texto · Ctrl + V<textarea id="texto" rows="4" autocomplete="off" spellcheck="false" placeholder="Hora   Paciente   RUT   Teléfono   Estado de la cita"></textarea></label>
+        <h2><span class="step">1</span>Pegar la agenda del día</h2>
+        <p>En Medilink selecciona la tabla desde Hora hasta Situación, copia con Ctrl + C y pega aquí. Cada texto pegado se suma a la lista, sin reemplazar lo anterior.</p>
+        <label>Pegar tabla o texto · Ctrl + V<textarea id="texto" rows="3" autocomplete="off" spellcheck="false" placeholder="Hora   Paciente   RUT   Teléfono   Estado de la cita"></textarea></label>
         <div id="pegar">
           <button id="procesar">Leer texto</button>
           <button class="outline" id="elegir">Subir captura</button>
@@ -53,30 +57,42 @@
         <p class="sub">También puedes pegar una imagen. El texto conserva mejor los números. Para citas simultáneas, separa las agendas por código de box.</p>
         <div id="ocr" role="status"></div>
       </div>
-      <div class="card">
-        <div class="row"><h2>Pacientes del día</h2><button class="outline" id="abrir-dia">Abrir día</button></div>
-        <p>Selecciona una cita para registrar el motivo. Los contactos se guardan cifrados y quedan fuera de los indicadores y del CSV.</p>
-        <label>Buscar paciente<input id="buscar" type="search" autocomplete="off" spellcheck="false" placeholder="Nombre, RUT, teléfono u hora"></label>
-        <div id="lista"></div>
-        <button class="plain" id="vaciar">Limpiar pantalla</button>
-      </div>
+      <form class="card" id="nuevo" autocomplete="off">
+        <h2><span class="step">+</span>Agregar un paciente</h2>
+        <p>Para quien llega o agenda durante el día. Se agrega al día y box elegidos arriba.</p>
+        <div class="pair">
+          <label>Hora<input name="hora" type="time" required></label>
+          <label>Nombre del paciente<input name="nombre" maxlength="100" required spellcheck="false"></label>
+        </div>
+        <div class="pair">
+          <label>RUT<input name="rut" maxlength="12" spellcheck="false" placeholder="Opcional"></label>
+          <label>Teléfono<input name="telefono" maxlength="60" inputmode="tel" spellcheck="false" placeholder="Opcional"></label>
+        </div>
+        <div class="actions"><button id="agregar">Agregar a la agenda</button></div>
+      </form>
     </div>
     <div id="revision" class="card" hidden>
-      <div class="row"><h2>Revisar antes de guardar</h2><label class="check"><input type="checkbox" id="todas"> Mostrar atendidas</label></div>
+      <h2>Revisar antes de guardar</h2>
       <p id="conteo"></p>
-      <p class="hint">Verifica los datos con Medilink. Corrige los números dudosos o déjalos en blanco. Solo se guardan las citas seleccionadas.</p>
+      <p class="hint">Verifica los datos con Medilink. Corrige los números dudosos o déjalos en blanco. Se guardan todas las citas marcadas. La situación de Medilink es solo una referencia: el estado final se registra en la encuesta.</p>
       <div id="filas" class="table"></div>
       <div class="actions"><button id="cancelar" class="plain">Descartar lectura</button><button id="crear">Guardar selección</button></div>
     </div>
+    <div class="card pacientes">
+      <div class="row"><h2><span class="step">2</span>Pacientes del día</h2><button class="plain" id="vaciar">Limpiar pantalla</button></div>
+      <p>Despliega una tarjeta para ver el contacto y registrar la encuesta con el estado final. Los contactos se guardan cifrados y quedan fuera de los indicadores y del CSV.</p>
+      <label>Buscar paciente<input id="buscar" type="search" autocomplete="off" spellcheck="false" placeholder="Nombre, RUT, teléfono u hora"></label>
+      <div id="lista"></div>
+    </div>
   </section>
-  <section id="registro" aria-label="Encuesta de recepción">
+  <section id="registro" hidden aria-label="Encuesta de recepción">
     <div class="row picked"><span id="paciente">Registro manual</span><button id="elegir-paciente" data-go="agenda" class="plain">Seleccionar de la agenda →</button><button id="desvincular" class="plain" hidden>Quitar selección</button></div>
     <form id="encuesta" autocomplete="off">
       <div class="columns">
         <div class="left">
           <fieldset class="card"><legend class="sr">Datos de la cita</legend>
             <h2><span class="step">1</span>Datos de la cita</h2>
-            <div class="pair">
+            <div class="pair manual">
               <label>Código de cita<input name="cita" placeholder="ID de Medilink" maxlength="64" required></label>
               <label>Mes de la cita<input type="month" name="mes" required min="2000-01" max="2099-12"></label>
             </div>
@@ -86,7 +102,7 @@
               <label>Edad en años<select name="edad" required></select></label>
               <label>Especialidad<select name="especialidad" required></select></label>
             </div>
-            <p class="hint">Usa solo el código de la cita en el formulario. Los datos de contacto se administran en Agenda.</p>
+            <p class="hint manual">Usa solo el código de la cita en el formulario. Los datos de contacto se administran en Agenda.</p>
           </fieldset>
           <fieldset class="card"><legend class="sr">Recuperación del cupo</legend>
             <h2><span class="step">2</span>¿Se recuperó el cupo?</h2>

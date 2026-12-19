@@ -1,66 +1,112 @@
-import { especialidades } from './covadonga-datos.js';
+import { especialidades, eventos } from './covadonga-datos.js';
 import { filas, estados, desdeOCR, validarFila, rutValido, telefonos } from './covadonga-filas.js';
 import { reconocer } from './covadonga-ocr.js';
 
 const $ = id => document.getElementById(id);
 const normal = s => s.normalize('NFD').replace(/\p{M}|[.\s+-]/gu,'').toLowerCase();
+const ahora = () => new Date().toLocaleTimeString('sv-SE',{timeZone:'America/Santiago',hour:'2-digit',minute:'2-digit'});
+const cantidad = (n,uno,varios) => n+' '+(n===1?uno:varios);
+const clave = (hora,nombre) => hora+'|'+normal(nombre);
 const celda = (tag, text) => {
   const el=document.createElement(tag);
   if(text!==undefined)el.textContent=text;
   return el;
 };
-export function agenda({elegir, modo, operar, api, avisar}) {
-  let lista=[], lectura, controles=[], prueba=[];
-  const dia=()=>$('dia').value;
+// encuesta: abrir(r, lugar) prepara el formulario único dentro de la tarjeta,
+// mover(lugar) lo traslada sin perder lo escrito y cerrar() lo devuelve a Encuesta.
+export function agenda({encuesta, modo, operar, api, avisar}) {
+  // abierto: día cuya lista se consultó. La agenda no guarda estados; el estado final viene de la encuesta.
+  // desplegada: cita con la tarjeta abierta. preparada: cita cargada en el formulario.
+  let lista=[], abierto='', lectura, controles=[], prueba=[], desplegada=null, preparada=null;
+  const dia=()=>$('dia').value, nuevo=$('nuevo');
   $('dia').value=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'});
   $('especialidad-agenda').value = especialidades.at(-1);
+  nuevo.elements.hora.value=ahora();
+  function tarjeta(r) {
+    const card=celda('article'), head=celda('button'), body=celda('div'), abierta=desplegada===r.cita;
+    card.className='paciente'+(r.hecha?' hecha':'');
+    head.type='button';head.className='persona';head.dataset.cita=r.cita;
+    head.setAttribute('aria-expanded',String(abierta));
+    head.setAttribute('aria-controls',body.id='tarjeta-'+r.cita);
+    const datos=celda('span');
+    // «Reservada» es la situación habitual y la de los ingresos manuales: no se repite en cada tarjeta.
+    datos.append(celda('strong',`${r.hora}  ·  ${r.nombre}`),
+      celda('small',[r.box,r.especialidad,...(r.estado==='Reservada'?[]:['Medilink: '+r.estado])].join(' · ')));
+    const marca=celda('span',r.hecha?`${eventos[r.tipo]||'Encuesta registrada'} ✓`:'Sin encuesta');
+    marca.className='marca';
+    head.append(datos,marca);
+    head.onclick=()=>{
+      desplegada=abierta?null:r.cita;render();
+      const actual=$('lista').querySelector(`[data-cita="${r.cita}"]`);
+      actual?.focus();
+      if(desplegada)actual?.parentElement.scrollIntoView({block:'nearest'});
+    };
+    body.className='cuerpo';body.hidden=!abierta;
+    const contacto=celda('p',`RUT ${r.rut||'sin dato'} · Teléfono `);
+    contacto.className='contacto';
+    if(!r.telefono)contacto.append('sin dato');
+    r.telefono.split(', ').filter(Boolean).forEach((t,i)=>{
+      const link=celda('a',t);link.href='tel:'+t;
+      contacto.append(i?', ':'',link);
+    });
+    body.append(contacto);
+    if(r.hecha)body.append(celda('p',`Encuesta registrada · Estado final: ${eventos[r.tipo]||'sin detalle'}.`));
+    card.append(head,body);
+    return card;
+  }
   function render() {
     const q=normal($('buscar').value);
-    $('lista').replaceChildren();
     const rows=lista.filter(r=>normal([r.nombre,r.rut,r.telefono,r.hora,r.box,r.especialidad].join(' ')).includes(q));
-    $('lista').append(celda('p',lista.length?`${rows.length} citas · ${rows.filter(r=>r.hecha).length} con encuesta`:'Elige un día guardado o pega una nueva agenda.'));
-    for(const r of rows) {
-      const item=celda('button');
-      item.className='persona';
-      item.append(celda('strong',`${r.hora}  ·  ${r.nombre}`),
-        celda('span',`${r.dia} · ${r.box} · ${r.especialidad} · ${r.hecha?'Registrada ✓':r.estado}`));
-      item.disabled=!!r.hecha;
-      item.onclick=()=>elegir(r);
-      const info=celda('details');
-      info.append(celda('summary','Ver contacto'),celda('p',`RUT ${r.rut||'sin dato'} · Teléfono ${r.telefono||'sin dato'}`));
-      $('lista').append(item,info);
-    }
+    $('lista').replaceChildren(celda('p',lista.length?`${cantidad(rows.length,'paciente','pacientes')} · ${lista.filter(r=>r.hecha).length} con encuesta`
+      :abierto===dia()?'Aún no hay pacientes guardados este día. Pega la agenda de Medilink o agrega uno.':'Pulsa Abrir día para ver los pacientes guardados o pega la agenda del día.'),
+      ...rows.map(tarjeta));
+    // Un solo formulario de encuesta: va a la tarjeta desplegada si aún no tiene encuesta.
+    const r=rows.find(r=>r.cita===desplegada&&!r.hecha);
+    const lugar=r&&document.getElementById('tarjeta-'+r.cita);
+    if(lugar){
+      if(preparada===r.cita)encuesta.mover(lugar);
+      else {preparada=r.cita;encuesta.abrir(r,lugar);}
+    } else if(preparada){preparada=null;encuesta.cerrar();}
   }
   function actualizarSeleccion(){
-    let atendidas=0,n=0;
+    let n=0, repetidas=0;
+    // Un paciente puede repetirse: solo se avisa si ya está a la misma hora.
+    const vistas=new Set(lista.map(r=>clave(r.hora,r.nombre)));
     for(const c of controles) {
-      const atendida=c.estado.value==='Atendido';
-      if(atendida){atendidas++;c.usar.checked=false;}
-      c.usar.disabled=atendida;
-      c.row.hidden=atendida&&!$('todas').checked;
       if(c.usar.checked)n++;
+      const k=clave(c.hora.value,c.nombre.value), repetida=!!c.nombre.value.trim()&&vistas.has(k);
+      vistas.add(k);
+      if(repetida)repetidas++;
+      c.row.classList.toggle('repetida',repetida);
+      c.nombre.title=repetida?'Ya aparece a esta hora. Se agregará de nuevo si queda marcada.':'';
       c.rut.classList.toggle('duda',!!c.rut.value&&!rutValido(c.rut.value));
       c.telefono.classList.toggle('duda',!!c.telefono.value&&!/^\+56[2-9]\d{8}(?:, \+56[2-9]\d{8}){0,2}$/.test(telefonos(c.telefono.value)));
     }
-    const cantidad=(n,uno,varios)=>n+' '+(n===1?uno:varios);
-    $('conteo').textContent=[cantidad(controles.length,'cita','citas'),cantidad(atendidas,'atendida','atendidas'),cantidad(n,'seleccionada','seleccionadas')].join(' · ');
+    $('conteo').textContent=[cantidad(controles.length,'cita','citas'),cantidad(n,'seleccionada','seleccionadas'),
+      ...(repetidas?[cantidad(repetidas,'repetida a la misma hora','repetidas a la misma hora')]:[])].join(' · ');
     $('crear').disabled=n===0;
     $('crear').textContent=modo()==='demo'?`Agregar a prueba (${n})`:`Guardar en Supabase (${n})`;
   }
+  const labels={usar:'Guardar',hora:'Hora',nombre:'Paciente',rut:'RUT',telefono:'Teléfono',estado:'Situación en Medilink'};
+  function tabla(){
+    const table=celda('table'), tr=table.createTHead().insertRow();
+    for(const label of Object.values(labels)) tr.append(celda('th',label));
+    table.createTBody();
+    $('filas').replaceChildren(table);
+    return table.tBodies[0];
+  }
+  // Cada lectura se suma a las filas en revisión; nunca reemplaza lo anterior.
   function revisar(rows,origen){
     if(!rows.length) throw Error('No se encontraron citas. Copia la tabla con la columna Hora.');
-    const table=celda('table'), tr=table.createTHead().insertRow();
-    const labels={usar:'Guardar',hora:'Hora',nombre:'Paciente',rut:'RUT',telefono:'Teléfono',estado:'Estado'};
-    for(const label of Object.values(labels)) tr.append(celda('th',label));
-    const tbody=table.createTBody();
-    controles=rows.map((r,i)=>{
-      const row=tbody.insertRow(), c={row};
+    const tbody=controles.length?$('filas').querySelector('tbody'):tabla();
+    for(const r of rows){
+      const row=tbody.insertRow(), c={row}, i=controles.length+1;
       for(const [key,label] of Object.entries(labels)){
         const input=celda(key==='estado'?'select':'input');
-        input.setAttribute('aria-label',label+' '+(i+1));
+        input.setAttribute('aria-label',label+' '+i);
         input.dataset.campo=key;
         input.autocomplete='off'; input.spellcheck=false;
-        if(key==='usar'){input.type='checkbox';input.checked=['Anulada','No asiste'].includes(r.estado);}
+        if(key==='usar'){input.type='checkbox';input.checked=true;}
         else {
           if(key==='estado')estados.forEach(v=>input.add(new Option(v,v)));
           input.value=r[key];
@@ -68,14 +114,14 @@ export function agenda({elegir, modo, operar, api, avisar}) {
         c[key]=input;
         row.insertCell().append(input);
       }
-      c.estado.onchange=()=>{c.usar.checked=['Anulada','No asiste'].includes(c.estado.value);actualizarSeleccion();};
-      return c;
-    });
+      controles.push(c);
+    }
     $('texto').value='';
-    $('filas').replaceChildren(table);
-    $('todas').checked=false;$('revision').hidden=false;
+    $('revision').hidden=false;
     actualizarSeleccion();
-    $('ocr').textContent=origen==='ocr'?'Lectura aproximada. Comprueba cada dígito con la agenda original, incluso si no está marcado.':'Tabla leída en este navegador. Revisa la selección antes de guardar.';
+    const total=cantidad(controles.length,'fila','filas');
+    $('ocr').textContent=(origen==='ocr'?'Lectura aproximada. Comprueba cada dígito con la agenda original, incluso si no está marcado.':'Tabla leída en este navegador.')+
+      ` Se agregaron ${cantidad(rows.length,'fila','filas')}; en revisión hay ${total}. Puedes pegar más antes de guardar.`;
     $('revision').scrollIntoView({block:'nearest'});
   }
   function resetLectura(){
@@ -83,16 +129,13 @@ export function agenda({elegir, modo, operar, api, avisar}) {
     controles=[];$('filas').replaceChildren();$('revision').hidden=true;
     $('texto').value='';$('ocr').textContent='';
   }
-  function reemplazar(){return !controles.length||confirm('¿Reemplazar las filas que estás revisando?');}
   function leerTexto(txt) {
     if(!txt.trim()) { $('ocr').textContent='Pega la tabla desde la columna Hora.';return; }
-    if(lectura||!reemplazar())return;
-    resetLectura();
+    if(lectura)return;
     try {revisar(filas(txt),'texto');}catch(e){$('ocr').textContent=e.message;}
   }
   async function cargar(file) {
-    if(lectura||!file||!reemplazar())return;
-    resetLectura();
+    if(lectura||!file)return;
     const run=lectura=new AbortController();
     $('ocr').textContent='Leyendo la agenda en este equipo…';
     let timer;
@@ -113,7 +156,6 @@ export function agenda({elegir, modo, operar, api, avisar}) {
       e.preventDefault();leerTexto(/<tr\b/i.test(markup)?markup:txt);
     }else if(file){e.preventDefault();cargar(file);}
   });
-  $('todas').onchange=actualizarSeleccion;
   $('filas').oninput=actualizarSeleccion;
   $('procesar').onclick=()=>leerTexto($('texto').value);
   $('elegir').onclick=()=>$('archivo').click();
@@ -121,17 +163,35 @@ export function agenda({elegir, modo, operar, api, avisar}) {
   $('pegar').ondragover=e=>e.preventDefault();
   $('pegar').ondrop=e=>{e.preventDefault();cargar(e.dataTransfer.files[0]);};
   $('buscar').oninput=render;
-  $('dia').onchange=()=>{lista=[];render();};
-  $('cancelar').onclick=resetLectura;
+  $('dia').onchange=()=>{lista=[];abierto='';desplegada=null;render();actualizarSeleccion();entrar();};
+  $('cancelar').onclick=()=>{if(controles.length<2||confirm('¿Descartar todas las filas en revisión?'))resetLectura();};
   async function abrir(){
     const fecha=dia();
     const data=modo()==='demo'?prueba.filter(r=>r.dia===fecha):await api('agenda/dia',{dia:fecha});
-    if(fecha===dia()){lista=data; $('buscar').value='';render();}
+    if(fecha===dia()){lista=data;abierto=fecha;render();actualizarSeleccion();}
+  }
+  // Con sesión, al llegar a la agenda se consulta el día elegido.
+  function entrar(){
+    if(modo()&&abierto!==dia()&&$('dia').checkValidity())operar(abrir);
+  }
+  function guardar(rows,listo){
+    const demo=modo()==='demo';
+    return operar(async()=>{
+      let n=0;
+      if(demo){
+        const nuevas=rows.filter(r=>!prueba.some(p=>p.cita===r.cita));prueba.push(...nuevas.map(r=>({...r,hecha:false,tipo:null})));n=nuevas.length;
+      }else for(let i=0;i<rows.length;i+=100)n+=await api('agenda/guardar',{rows:rows.slice(i,i+100)});
+      const [texto,error]=listo(n,demo);
+      try {await abrir();} catch(e) {
+        lista=[];abierto='';render();
+        return avisar('Guardado confirmado. Pulsa Abrir día para volver a consultar la lista.',true);
+      }
+      avisar(texto,error);
+    });
   }
   function acceso(){
     if(!modo()){
-      avisar('Ingresa con la clave de recepción para abrir o guardar contactos. La revisión permanece en esta pestaña.',true);
-      $('login').elements.password.focus();
+      avisar('Sin conexión con Supabase. Pulsa Reintentar o usa el modo de prueba. La revisión permanece en esta pestaña.',true);
     }
     return !!modo();
   }
@@ -142,33 +202,46 @@ export function agenda({elegir, modo, operar, api, avisar}) {
     for(const [i,c] of controles.entries()){
       if(!c.usar.checked)continue;
       try{
-        const r=validarFila({dia:dia(),box:$('box').value,especialidad:$('especialidad-agenda').value,
+        // El código se fija la primera vez para que un reintento no duplique la cita.
+        const r=validarFila({dia:dia(),box:$('box').value,especialidad:$('especialidad-agenda').value,cita:c.cita,
           hora:c.hora.value,nombre:c.nombre.value,rut:c.rut.value,telefono:c.telefono.value,estado:c.estado.value});
-        if(rows.some(t=>t.cita===r.cita))throw Error('Ya hay una cita a esa hora. Separa las agendas por box.');
+        c.cita=r.cita;
         rows.push(r);
       }catch(e){c.row.scrollIntoView({block:'center'});$('ocr').textContent=`Fila ${i+1} · ${e.message}`;return avisar($('ocr').textContent,true);}
     }
-    if(!rows.length)return avisar('Selecciona al menos una cita pendiente.',true);
-    const demo=modo()==='demo';
-    if(!demo&&!confirm(`¿Guardar ${rows.length} citas del ${dia()} en Supabase con los nombres, RUT y teléfonos revisados?`))return;
-    operar(async()=>{
-      let n;
-      if(demo){
-        const nuevas=rows.filter(r=>!prueba.some(p=>p.cita===r.cita));prueba.push(...nuevas);n=nuevas.length;
-      }else n=await api('agenda/guardar',{rows});
+    if(!rows.length)return avisar('Selecciona al menos una cita.',true);
+    if(modo()!=='demo'&&!confirm(`¿Agregar ${rows.length} citas al ${dia()} en Supabase con los nombres, RUT y teléfonos revisados?`))return;
+    guardar(rows,(n,demo)=>{
       resetLectura();
-      try {await abrir();} catch(e) {
-        if(e.status===401)throw e;
-        lista=[];render();
-        return avisar('Guardado confirmado. Pulsa Abrir día para volver a consultar la lista.',true);
-      }
-      avisar(`${n} ${n===1?'cita nueva':'citas nuevas'} ${demo?'en prueba':'en Supabase'} · ${rows.length-n} ya existentes, sin sobrescribir.`);
+      return [`${n} ${n===1?'cita agregada':'citas agregadas'} ${demo?'en prueba':'en Supabase'} a la lista del día.${rows.length>n?` ${rows.length-n} ya estaban guardadas.`:''}`];
+    });
+  };
+  // Ingreso individual de quienes llegan o agendan durante el día.
+  let individual=null;
+  nuevo.oninput=()=>{individual=null;};
+  nuevo.onsubmit=e=>{
+    e.preventDefault();
+    if(!acceso()||!['dia','box','especialidad-agenda'].every(id=>$(id).reportValidity()))return;
+    const f=nuevo.elements;
+    let r;
+    try {
+      r=validarFila({dia:dia(),box:$('box').value,especialidad:$('especialidad-agenda').value,cita:individual,
+        hora:f.hora.value,nombre:f.nombre.value,rut:f.rut.value,telefono:f.telefono.value,estado:'Reservada'});
+    } catch(err) {return avisar(err.message,true);}
+    individual=r.cita;
+    guardar([r],n=>{
+      nuevo.reset();f.hora.value=ahora();individual=null;
+      return [n?`${r.nombre} quedó en la lista del ${r.dia} a las ${r.hora}.`:'Esa cita ya estaba guardada.'];
     });
   };
   function limpiar(){
-    lista=[];prueba=[];resetLectura();$('buscar').value='';$('box').value='GENERAL';render();
+    lista=[];abierto='';desplegada=null;prueba=[];individual=null;resetLectura();nuevo.reset();nuevo.elements.hora.value=ahora();
+    $('buscar').value='';$('box').value='GENERAL';render();
   }
-  $('vaciar').onclick=()=>{if(confirm('¿Limpiar la pantalla? Los datos guardados en Supabase se conservan.')){limpiar();elegir(null);}};
+  $('vaciar').onclick=()=>{if(confirm('¿Limpiar la pantalla? Los datos guardados en Supabase se conservan.'))limpiar();};
   render();
-  return {limpiar, actualizarSeleccion, marcar(r){r.hecha=true;render();}};
+  return {limpiar, actualizarSeleccion, entrar,
+    marcar(r,tipo){r.hecha=true;r.tipo=tipo;render();},
+    cerrar(){if(desplegada){desplegada=null;render();}},
+    enfocar(){$('lista').querySelector('[aria-expanded=true]')?.focus();}};
 }

@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { get } from 'node:http';
 import { PGlite } from '@electric-sql/pglite';
 import { startServer } from '../server.mjs';
 import { run, statement, inspection } from '../scripts/covadonga-db.mjs';
+import { covadongaAPI } from '../lib/covadonga.mjs';
 import { encuesta, cierre, tasas, analizar, motivos, edades, especialidades } from '../js/covadonga-datos.js';
 import { filas, rutValido, validarFila } from '../js/covadonga-filas.js';
 import { safePath } from '../scripts/ai/review-core.mjs';
@@ -11,7 +13,7 @@ import { safePath } from '../scripts/ai/review-core.mjs';
 const fixture = { cita:'TEST-23', tipo:'nsp', edad:'30–44', mes:'2027-01', especialidad:'Cardiología',
   motivo:'otro', otro:'Falla de transporte', recuperacion:'pendiente' };
 export const config = { APPGRD_DB_PROJECT:'appcmst', APPGRD_DB_PREFIX:'appgrd_', APPGRD_DB_REF:'a'.repeat(20),
-  COVADONGA_CITA_KEY:'a'.repeat(64), COVADONGA_PASSWORD:'equipo-de-prueba', COVADONGA_DB:'cli' };
+  COVADONGA_CITA_KEY:'a'.repeat(64), COVADONGA_DB:'cli' };
 
 test('solo permite las opciones documentadas, sin campos personales ni números en el detalle',()=>{
   assert.deepEqual(encuesta({...fixture,paciente:'Ficticio',rut:'data'}),fixture);
@@ -53,9 +55,15 @@ test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=
   assert.deepEqual(filas('09:45 Otro Ejemplo | Anulada'),[{hora:'09:45',nombre:'Otro Ejemplo',estado:'Anulada',rut:'',telefono:''}]);
   assert.equal(rutValido('12.345.678-5'),true);
   assert.throws(()=>filas('09:45 Ejemplo\n'.repeat(101)));
-  for(const bad of [{rut:'12345678-0'},{telefono:'111'},{dia:'2027-02-29'},{box:'x/'},{estado:'Atendido'},{estado:'X'},{nombre:'<b>Nombre</b>'}]){
+  for(const bad of [{rut:'12345678-0'},{telefono:'111'},{dia:'2027-02-29'},{box:'x/'},{estado:'X'},{nombre:'<b>Nombre</b>'}]){
     assert.throws(()=>validarFila({...registro,...bad}));
   }
+  // Se guardan todas las citas del día, y un paciente puede repetirse a la misma hora.
+  assert.equal(validarFila({...registro,estado:'Atendido'}).estado,'Atendido');
+  const [a,b]=[validarFila(registro),validarFila(registro)];
+  assert.match(a.cita,/^AG-2027-01-01-A-0810-[A-Z2-9]{6}$/);assert.notEqual(a.cita,b.cita);
+  for(const cita of [a.cita,'AG-2027-01-01-A-0810'])assert.equal(validarFila({...registro,cita}).cita,cita);
+  for(const cita of ['AG-2027-01-01-B-0810-ABCDEF','AG-2027-01-01-A-0810-abcdef','X',7])assert.notEqual(validarFila({...registro,cita}).cita,cita);
 });
 test('el destino, los estados parciales, el pin, el perfil y la revisión de archivos fallan de forma cerrada',()=>{
   const project={name:'appcmst',id:config.APPGRD_DB_REF,status:'ACTIVE_HEALTHY'};
@@ -96,18 +104,23 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   }});
   t.after(()=>new Promise(done=>server.close(done)));
   const origin='http://127.0.0.1:'+server.address().port;
-  let cookie='';
   const send=(route,body,from=origin)=>fetch(origin+'/api/covadonga/'+route,{
-    method:body?'POST':'GET',headers:{cookie,origin:from,'content-type':'application/json'},body:body&&JSON.stringify(body)});
+    method:body?'POST':'GET',headers:{origin:from,'content-type':'application/json'},body:body&&JSON.stringify(body)});
   const fecha={dia:registro.dia};
-  assert.equal((await send('agenda/dia',fecha)).status,401);
-  assert.equal((await send('agenda/guardar',{rows:[registro]})).status,401);
-  assert.equal((await send('panel')).status,401);
-  assert.equal((await send('entrar',{password:'wrong'})).status,401);
-  assert.equal((await send('entrar',{password:config.COVADONGA_PASSWORD},'https://example.com')).status,403);
+  // Sin clave de recepción: otros sitios no pueden leer ni escribir citas, y la API
+  // solo existe en el servidor local. Las rutas de sesión anteriores ya no existen.
+  for(const [route,body] of [['agenda/dia',fecha],['agenda/guardar',{rows:[registro]}],['encuestas',fixture]])
+    assert.equal((await send(route,body,'https://example.com')).status,403);
+  const otroHost=await new Promise((done,fail)=>get(origin+'/api/covadonga/panel',{headers:{host:'otro.test'}},r=>{r.resume();done(r.statusCode);}).on('error',fail));
+  assert.equal(otroHost,403);
   assert.equal(calls,0);
-  const login=await send('entrar',{password:config.COVADONGA_PASSWORD});
-  assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];
+  for(const env of [{...config,HOST:'0.0.0.0'},{...config,VERCEL:'1'},{...config,COVADONGA_CITA_KEY:''}]){
+    const api=covadongaAPI({env,json:()=>{},readJSON:async()=>({}),query:async()=>{throw Error('sin consulta');}});
+    await assert.rejects(api({method:'GET'},{},'panel'),{status:503,code:'CONFIG'});
+  }
+  for(const route of ['entrar','salir'])assert.equal((await send(route,{password:'x'})).status,404);
+  assert.equal(calls,0);
+  assert.equal((await send('panel')).status,200);
   assert.equal((await send('encuestas',{...fixture,otro:'555'})).status,400);
   assert.equal((await send('encuestas',fixture)).status,201);
   assert.equal((await send('encuestas',{...fixture,cita:' test-23 '})).status,409);
@@ -120,24 +133,30 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   assert.equal(panel.meses.length,1);assert.equal(panel.meses[0].nsp,9);
   assert.equal(panel.encuestas[0].n,1);
   assert.ok(!JSON.stringify(panel).includes(fixture.otro)&&!('cita_hash' in panel.encuestas[0]));
-  for(const rows of [[],[registro,registro],[{...registro,rut:'111'}],[{...registro,estado:'Atendido'}],[registro,{...registro,dia:'2027-01-02'}]])
+  const id='AG-2027-01-01-A-0810', mismo={...registro,cita:id+'-ABCDEF'};
+  for(const rows of [[],[mismo,mismo],[{...registro,rut:'111'}],[registro,{...registro,dia:'2027-01-02'}]])
     assert.equal((await send('agenda/guardar',{rows})).status,400);
   assert.equal((await send('agenda/dia',{dia:'2001-02-29'})).status,400);
-  assert.equal(await (await send('agenda/guardar',{rows:[registro]})).json(),1);
-  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,nombre:'Otro Nombre'}]})).json(),0);
+  // Formato anterior sin sufijo, reintento con el mismo código y paciente repetido.
+  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,cita:id}]})).json(),1);
+  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,cita:id,nombre:'Otro Nombre'}]})).json(),0);
+  assert.equal(await (await send('agenda/guardar',{rows:[{...registro,estado:'Atendido'}]})).json(),1);
   const raw=(await db.query('select * from public.appgrd_covadonga_agenda')).rows;
   assert.deepEqual(Object.keys(raw[0]).sort(),['cifrado','cita_hash','dia_hash']);
   assert.doesNotMatch(JSON.stringify(raw),/Abril|12345678-5|56900000000/);
-  const id='AG-2027-01-01-A-0810';
-  assert.deepEqual(await (await send('agenda/dia',fecha)).json(),[{...registro,cita:id,hecha:false}]);
+  const delDia=async()=>(await (await send('agenda/dia',fecha)).json());
+  const primero=await delDia();
+  assert.equal(primero.length,2);
+  assert.deepEqual(primero.find(r=>r.cita===id),{...registro,cita:id,hecha:false,tipo:null});
+  assert.match(primero.find(r=>r.cita!==id).cita,/^AG-2027-01-01-A-0810-[A-Z2-9]{6}$/);
   assert.deepEqual(await (await send('agenda/dia',{dia:'2027-01-02'})).json(),[]);
   assert.equal((await send('encuestas',{...fixture,cita:id})).status,201);
-  assert.equal((await (await send('agenda/dia',fecha)).json())[0].hecha,true);
+  const conEncuesta=(await delDia()).find(r=>r.cita===id);
+  assert.equal(conEncuesta.hecha,true);assert.equal(conEncuesta.tipo,fixture.tipo);
+  assert.equal((await delDia()).filter(r=>r.hecha).length,1);
   assert.doesNotMatch(await (await send('panel')).text(),/Abril|12345678-5|56900000000|cifrado/);
-  await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64)");
+  await db.exec("update public.appgrd_covadonga_agenda set cita_hash=repeat('0',64) where cita_hash=(select min(cita_hash) from public.appgrd_covadonga_agenda)");
   assert.equal((await send('agenda/dia',fecha)).status,503);
-  assert.equal((await send('salir',{})).status,200);
-  assert.equal((await send('agenda/dia',fecha)).status,401);assert.equal((await send('panel')).status,401);
   for(const [i,motivo] of Object.keys(motivos).entries()) {
     const {cita,...data}=encuesta({...fixture,motivo,edad:edades[i%edades.length],especialidad:especialidades[i]});
     assert.equal(await result(statement('encuestas',{...data,cita_hash:String(i).padStart(64,'0')})),true);

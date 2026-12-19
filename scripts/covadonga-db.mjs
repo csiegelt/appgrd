@@ -40,7 +40,7 @@ export function statement(action, row) {
     on conflict (cita_hash) do nothing returning 1)
     select count(*)::int as result from written`;
   if(action==='agenda/dia')return `select coalesce(jsonb_agg(jsonb_build_object(
-      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null)), '[]'::jsonb) as result
+      'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null,'tipo',e.tipo)), '[]'::jsonb) as result
     from public.appgrd_covadonga_agenda a left join public.appgrd_covadonga_encuestas e using(cita_hash)
     where a.dia_hash=(${payload}->>'dia_hash')`;
   const insert = action === 'encuestas'

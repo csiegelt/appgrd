@@ -8,11 +8,11 @@ const mes = new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'})
 const form=$('encuesta'), mensual=$('cierre'), field=k=>form.elements.namedItem(k);
 const textos={
   registro:['Seguimiento de citas','Registra una encuesta por cita, aunque no hayas logrado contacto.'],
-  agenda:['Agenda de pacientes','Pega la tabla o una captura de Medilink, revisa los datos y selecciona las citas.'],
+  agenda:['Agenda del día','Carga los pacientes al iniciar el día, confirma las citas y registra la encuesta de quienes no asisten.'],
   indicadores:['Indicadores del proyecto','Consulta los motivos registrados por recepción y las tasas mensuales de Medilink.'],
   medilink:['Cierre de Medilink','Ingresa los totales del reporte mensual para calcular las tasas reales.']
 };
-let datos={encuestas:[],meses:[]}, modo='', seleccion=null, ocupado=false, vista='registro';
+let datos={encuestas:[],meses:[]}, modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false;
 function options(el, items, placeholder) {
   el.replaceChildren(new Option(placeholder,''));
   if(Array.isArray(items)) items.forEach(v=>el.add(new Option(v,v)));
@@ -28,14 +28,15 @@ options($('tipo'),eventos,'Eventos del proyecto');
 $('motivos').innerHTML=Object.entries(motivos).map(([id,[nombre,desc]])=>`<label class="reason"><input type="radio" name="motivo" value="${id}" required><span><b>${nombre}</b><small>${desc}</small></span></label>`).join('');
 $('recuperacion').innerHTML=Object.entries(recuperaciones).map(([id,v])=>`<label><input type="radio" name="recuperacion" value="${id}" ${id==='pendiente'?'checked':''}>${v}</label>`).join('');
 field('mes').defaultValue=mensual.elements.mes.defaultValue=mes;
-function aviso(s='',error=false) {
+function aviso(s='',error=false,enfocar=true) {
   $('mensaje').textContent=s;
   $('mensaje').className=error?'error':'';
-  if(s) $('mensaje').focus();
+  if(s&&enfocar) $('mensaje').focus();
 }
-function abierta(){if(!modo) aviso('Ingresa como equipo o activa el modo de prueba.',true);return !!modo;}
+function abierta(){if(!modo) aviso('Sin conexión con Supabase. Pulsa Reintentar o usa el modo de prueba.',true);return !!modo;}
 function ir(id, limpiar=true) {
   if(ocupado) return;
+  if(id!=='agenda') turnos.cerrar();
   vista=id;
   for(const k of Object.keys(textos)) $(k).hidden=k!==id;
   [$('titulo').textContent,$('bajada').textContent]=textos[id];
@@ -43,7 +44,10 @@ function ir(id, limpiar=true) {
   if(limpiar) aviso();
   panel();
   window.scrollTo(0,0);
+  if(id==='agenda') turnos.entrar();
 }
+// Al conectarse, la vista de agenda carga el día elegido.
+const alConectar=()=>{if(modo&&vista==='agenda')turnos.entrar();};
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>ir(b.dataset.go));
 function condicionar() {
   const tipo=field('tipo').value;
@@ -64,22 +68,34 @@ function asociar(r) {
 }
 form.onreset=()=>{asociar(null);queueMicrotask(condicionar);};
 $('desvincular').onclick=()=>form.reset();
-const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,elegir(r){
-  form.reset();
-  if(!r) return;
-  asociar(r);
-  field('cita').value=r.cita;field('mes').value=r.dia.slice(0,7);
-  field('especialidad').value=r.especialidad;field('edad').value='Sin dato';
-  if(/^(nsp|no asist)/i.test(r.estado)) field('tipo').value='nsp';
-  condicionar(); ir('registro');
+// El formulario de encuesta es único: se despliega dentro de la tarjeta del paciente
+// en Agenda y vuelve a la pestaña Encuesta para el registro manual.
+const casa=$('registro'), limpiarForm=form.querySelector('[type=reset]');
+const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
+  abrir(r,lugar){
+    form.reset();asociar(r);
+    field('cita').value=r.cita;field('mes').value=r.dia.slice(0,7);
+    field('especialidad').value=r.especialidad;field('edad').value='Sin dato';
+    if(/^(nsp|no asist)/i.test(r.estado)) field('tipo').value='nsp';
+    this.mover(lugar);condicionar();
+  },
+  mover(lugar){
+    lugar.append(form);form.classList.add('en-tarjeta');
+    limpiarForm.textContent='Cerrar';
+  },
+  cerrar(){
+    form.reset();casa.append(form);form.classList.remove('en-tarjeta');
+    limpiarForm.textContent='Limpiar formulario';
+  }
 }});
+limpiarForm.onclick=e=>{if(form.classList.contains('en-tarjeta')){e.preventDefault();turnos.cerrar();}};
 function controles() {
-  $('acceso').hidden=!!modo;
-  $('salir').hidden=!modo;
+  // Sin clave: la app se conecta sola a Supabase. Salir solo aplica al modo de prueba.
+  $('acceso').hidden=!!modo||conectando;
+  $('salir').hidden=modo!=='demo';
   $('aviso-demo').hidden=modo!=='demo';
-  $('estado').textContent=modo==='demo'?'Prueba local':modo?'Equipo conectado':'Sin conexión al equipo';
+  $('estado').textContent=modo==='demo'?'Prueba local':modo?'Conectado a Supabase':conectando?'Conectando con Supabase…':'Sin conexión con Supabase';
   $('estado').className=modo;
-  $('salir').textContent=modo==='demo'?'Salir de prueba':'Cerrar sesión';
   for(const el of document.querySelectorAll('main button, main input, main select, main textarea')) {
     if(el.matches('[name="motivo"][value="confirmo"]')) continue;
     if(el.matches('.persona')) continue;
@@ -104,11 +120,10 @@ async function operar(fn) {
   ocupado=true;controles();aviso();
   try {await fn();}
   catch(e){
-    if(e.status===401&&modo==='equipo') limpiarPrivado();
     if(e.code==='CONFIG') {
       $('acceso-titulo').textContent='Conexión pendiente';
-      $('acceso-texto').textContent='Configura Supabase para registrar citas reales. Puedes explorar el módulo con ejemplos ficticios.';
-      $('login').hidden=true;
+      $('acceso-texto').textContent='Falta configurar Supabase en este equipo. Puedes explorar el módulo con ejemplos ficticios.';
+      $('reconectar').hidden=true;
     } else aviso(e.status?e.message:'No se confirmó la operación. Comprueba la conexión y actualiza los indicadores.',true);
   } finally {ocupado=false;controles();}
 }
@@ -124,21 +139,20 @@ async function refrescar(){
   if(modo==='equipo') actualizar(await api('panel'));
   else actualizar(datos);
 }
-$('login').onsubmit=e=>{
-  e.preventDefault();
-  const password=$('login').elements.password.value;
-  $('login').reset();
-  operar(async()=>{const data=await api('entrar',{password});modo='equipo';actualizar(data);cargarMes();});
-};
-$('salir').onclick=()=>operar(async()=>{
-  const equipo=modo==='equipo';limpiarPrivado();
-  if(equipo) await api('salir',{});
-});
+function conectar(){
+  conectando=true;
+  return operar(async()=>{
+    try {const d=await api('panel');modo='equipo';actualizar(d);cargarMes();}
+    finally {conectando=false;}
+  }).then(alConectar);
+}
+$('reconectar').onclick=conectar;
+$('salir').onclick=()=>{limpiarPrivado();controles();conectar();};
 $('demo').onclick=()=>{
   modo='demo';
   const rows=Object.keys(motivos).map((motivo,i)=>({mes,tipo:i===7||i%2===0?'nsp':'tardia',
     edad:edades[i%6],especialidad:especialidades[[9,16,20,0][i%4]], motivo,recuperacion:['pendiente','si','no'][i%3],n:[16,12,10,7,6,5,4,3,2,1][i]}));
-  actualizar({encuestas:rows,meses:[{mes,atendidas:470,nsp:45,anuladas:55}]});cargarMes();controles();aviso();
+  actualizar({encuestas:rows,meses:[{mes,atendidas:470,nsp:45,anuladas:55}]});cargarMes();controles();aviso();alConectar();
 };
 $('actualizar').onclick=()=>operar(async()=>{await refrescar();cargarMes();});
 form.onsubmit=e=>{
@@ -146,16 +160,20 @@ form.onsubmit=e=>{
   let row;
   try {row=encuesta(Object.fromEntries(new FormData(form)));}catch(err){return aviso(err.message,true);}
   if(!seleccion && row.cita.startsWith('AG-')) return aviso('Los códigos AG- se asignan desde la agenda.',true);
+  // Encuesta desde una tarjeta: la tarjeta muestra el resultado sin mover la página.
+  const desdeAgenda=!!seleccion;
+  let guardada=false;
   operar(async()=>{
     if(modo==='demo'){
       if(datos.encuestas.some(r=>r.cita===row.cita)) return aviso('Esta cita ya tiene una encuesta.',true);
       datos.encuestas.push({...row,n:1});
     } else await api('encuestas',row);
-    if(seleccion) turnos.marcar(seleccion);
+    guardada=true;
+    if(seleccion) turnos.marcar(seleccion,row.tipo);
     form.reset();
-    try {await refrescar();aviso(modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.');}
-    catch(err){if(err.status===401)throw err; aviso('Encuesta guardada. Actualiza los indicadores para ver el cambio.',true);}
-  });
+    try {await refrescar();aviso(modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.',false,!desdeAgenda);}
+    catch{aviso('Encuesta guardada. Actualiza los indicadores para ver el cambio.',true);}
+  }).then(()=>{if(guardada&&desdeAgenda)turnos.enfocar();});
 };
 function cargarMes(){
   const data=datos.meses.find(m=>m.mes===mensual.elements.mes.value);
@@ -235,8 +253,5 @@ $('exportar').onclick=()=>{
 window.addEventListener('pagehide',limpiarPrivado);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 actualizar(datos);controles();
-if(location.hash==='#agenda') ir('agenda');
-operar(async()=>{
-  try { const d=await api('panel');modo='equipo';actualizar(d);cargarMes(); }
-  catch(e){if(e.status!==401)throw e;}
-});
+if(Object.hasOwn(textos,location.hash.slice(1))) ir(location.hash.slice(1));
+conectar();
