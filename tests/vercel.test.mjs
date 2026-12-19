@@ -144,5 +144,13 @@ test('Vercel build publishes teaching resources but excludes server sources, dat
   const html=await readFile(new URL('../.vercel-static/index.html',import.meta.url),'utf8');assert.match(html,/economia-lab.js/);
   const config=JSON.parse(await readFile(new URL('../vercel.json',import.meta.url),'utf8'));assert.equal(config.framework,null);assert.equal(config.functions['api/*.mjs'].maxDuration,240);
   assert.equal(config.outputDirectory,'.vercel-static');
+  // Vercel enruta un segmento por archivo dinámico: cada ruta de Covadonga necesita su archivo,
+  // y todos reenvían al mismo manejador.
+  assert.equal(config.functions['api/covadonga/**/*.mjs'].maxDuration,60);
+  const general=(await import('../api/[...path].mjs')).default;
+  for(const ruta of ['panel','entrar','salir','encuestas','meses','agenda/dia','agenda/guardar']){
+    const partes=ruta.split('/'), archivo='../api/covadonga/'+[...partes.slice(0,-1),'[ruta].mjs'].join('/');
+    assert.equal((await import(archivo)).default,general,ruta);
+  }
   assert.deepEqual(config.headers, [{source:'/(.*)',headers:[{key:'Cache-Control',value:'no-cache, max-age=0, must-revalidate'}]}]);
 });
