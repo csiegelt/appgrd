@@ -167,8 +167,9 @@ export function statement(action, row) {
 // App publicada (Vercel): conexión al pooler de Supabase con el usuario limitado de la
 // migración 003. Sin sentencias preparadas (modo transacción) y una conexión por instancia.
 let cliente, clienteUrl;
-// Errores de conexión (no de la consulta): conexión cerrada por el pooler, reiniciada o vencida.
-const deConexion = e => /^(CONNECTION_|CONNECT_TIMEOUT$|ECONNRESET$|EPIPE$|ETIMEDOUT$|EAI_AGAIN$|08|57P0[123]$)/.test(String(e?.code ?? ''));
+// Errores de conexión o del pooler (no de la consulta): conexión cerrada, reiniciada o vencida, error interno
+// del pooler de Supabase (XX000) o demasiadas conexiones (53300).
+const deConexion = e => /^(CONNECTION_|CONNECT_TIMEOUT$|ECONNRESET$|EPIPE$|ETIMEDOUT$|EAI_AGAIN$|08|57P0[123]$|XX000$|53300$)/.test(String(e?.code ?? ''));
 const crearCliente = async url => {
   const { default: postgres } = await import('postgres');
   return postgres(url, { prepare:false, max:1, idle_timeout:10, max_lifetime:300, connect_timeout:10, ssl:'require', onnotice:()=>{} });

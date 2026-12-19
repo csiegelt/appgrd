@@ -131,7 +131,7 @@ test('preguntas de la encuesta: base con opciones protegidas, adicionales, respu
 });
 test('conexión cerrada por el pooler: se abre otra y se reintenta una sola vez; los errores de la consulta no se repiten',async()=>{
   const cliente=(falla,cuenta)=>{const c={cerrado:false,unsafe:async()=>{cuenta.n++;if(falla)throw Object.assign(Error(falla.mensaje),{code:falla.code});return [{result:true}];},end:async()=>{c.cerrado=true;}};return c;};
-  for(const code of ['CONNECTION_CLOSED','ECONNRESET','08006','57P01']){
+  for(const code of ['CONNECTION_CLOSED','ECONNRESET','08006','57P01','XX000','53300']){
     const creados=[], cuenta={n:0};
     assert.equal(await queryUrl('postgres://prueba-'+code,'select 1',async()=>{const c=cliente(creados.length?null:{mensaje:'cerrada',code},cuenta);creados.push(c);return c;}),true,code);
     assert.deepEqual([creados.length,cuenta.n,creados[0].cerrado],[2,2,true],code);
@@ -263,6 +263,28 @@ test('app publicada: clave de recepción, sesión firmada y variables faltantes 
 });
 const cita = {hora:'08:10',nombre:'Abril Luna De Prueba',estado:'No asiste',rut:'12345678-5',telefono:'+56900000000'};
 const registro = {...cita,dia:'2027-01-01',box:'A',especialidad:'Sin dato'};
+test('aviso de Supabase con la operación y el código del error, nunca con el texto de la base',async()=>{
+  const url='postgresql://appgrd_covadonga_app.'+config.APPGRD_DB_REF+':'+'x'.repeat(43)+'@aws-1-sa-east-1.pooler.supabase.com:6543/postgres';
+  const env={...config,COVADONGA_DB:'url',VERCEL:'1',COVADONGA_DATABASE_URL:url,COVADONGA_PASSWORD:'clave de prueba 2027'};
+  const origen='https://app.example.test', respuesta=()=>({headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;}});
+  let enviado, insertar;
+  const api=covadongaAPI({env,json:(res,status,data)=>{enviado={status,data,cookie:res.headers?.['set-cookie']};},readJSON:async req=>req.body,
+    query:async(_,q)=>q.includes('appgrd_covadonga_preguntas q')?[]:insertar()});
+  const llamar=(route,body,cookie)=>api({method:'POST',body,headers:cookie?{cookie}:{}},respuesta(),route,origen).then(()=>enviado);
+  const cookie=(await llamar('entrar',{clave:env.COVADONGA_PASSWORD})).cookie.split(';')[0];
+  const registros=[], original=console.error;
+  console.error=(...a)=>registros.push(a.join(' '));
+  try {
+    insertar=()=>{throw Object.assign(Error('null value in column "respuestas" · Failing row contains (Paciente Secreto, 12345678-5)'),{code:'23502'});};
+    await assert.rejects(llamar('encuestas',{...fixture,cita:'AG-2027-01-03-A-0900'},cookie),
+      e=>e.status===503&&e.code==='CONEXION'&&/\(código encuestas 23502\)\. Actualiza/.test(e.message)&&!/Secreto|12345678|respuestas/.test(e.message));
+    insertar=async()=>'inesperado';
+    await assert.rejects(llamar('encuestas',{...fixture,cita:'AG-2027-01-03-A-0900'},cookie),e=>/\(código encuestas respuesta\)/.test(e.message));
+    insertar=()=>{throw Object.assign(Error('sin código'),{code:'código raro; drop table'});};
+    await assert.rejects(llamar('encuestas',{...fixture,cita:'AG-2027-01-03-A-0900'},cookie),e=>/\(código encuestas códigorarodroptable\)/.test(e.message)||/\(código encuestas [\w.-]+\)/.test(e.message));
+  } finally { console.error=original; }
+  assert.deepEqual(registros.map(r=>r.replace(/\s+/g,' ')),['Covadonga: consulta fallida encuestas 23502','Covadonga: consulta fallida encuestas cdigorarodroptable']);
+});
 test('texto de agenda con saltos, celdas, enlaces, dos teléfonos y estados',()=>{
   const nombre=cita.nombre;
   const tabla=`| 08:10 | &#x20;[**${nombre}**](https://example.test/#) 12345678-5<br> +56900000000 -  +56900000000 | | Dr. Ejemp&#x6c;o **Consulta** | [No asiste ](https://example.test/#) | No hay saldo |

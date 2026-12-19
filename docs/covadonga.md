@@ -76,7 +76,9 @@ registra únicamente en la encuesta.
    sin llenar la encuesta (edad «Sin dato», con la especialidad y el profesional
    de la agenda). Con la tarjeta desplegada, el botón guarda «Asistió» con lo ya
    elegido en ella. Si hay una pregunta obligatoria para quienes asisten, la
-   tarjeta se despliega con «Asistió» elegido para responderla. También puedes
+   tarjeta se despliega con «Asistió» elegido para responderla. Si no se pudo
+   guardar con la tarjeta cerrada, el aviso queda en la misma tarjeta, junto al
+   botón. También puedes
    elegir «Asistió» en Estado final (viene marcado si Medilink dice «Atendido»):
    no se piden motivo ni recuperación del cupo y no cuenta como falta ni para la
    reincidencia.
@@ -246,8 +248,11 @@ cuando dejes el equipo.
 
 En Vercel la app no usa la CLI. La instancia conserva la conexión entre
 solicitudes; si el pooler la cerró por inactividad, se abre otra y la operación
-se reintenta una vez. Los registros de Vercel anotan la operación y el código de
-un error de base de datos, sin datos ni la consulta. Se conecta al pooler de Supabase con un usuario
+se reintenta una vez (también ante `XX000` o `53300` del pooler). Los registros de Vercel anotan la operación y el código de
+un error de base de datos, sin datos ni la consulta. El aviso «No se pudo
+confirmar la operación en Supabase» muestra el mismo código, por ejemplo
+`(código encuestas XX000)`, para diagnosticarlo sin acceso a los registros.
+Nunca muestra el texto del error de la base, que puede traer datos de la fila. Se conecta al pooler de Supabase con un usuario
 limitado, `appgrd_covadonga_app` (migración 003). Ese usuario lee y agrega
 filas en las tablas de Covadonga, no borra ni modifica citas de la agenda y no
 ve otras tablas del proyecto. Desde la migración 005 también corrige y elimina
@@ -360,7 +365,9 @@ mouse y el teclado, filtra al escribir, fija la especialidad desde la prestació
 y marca «Asistió» de un clic con la tarjeta cerrada, desplegada y con una
 pregunta obligatoria pendiente. Una prueba unitaria comprueba que una conexión
 cerrada por el pooler se reintenta una sola vez con otra conexión y que los
-errores de la consulta no se repiten.
+errores de la consulta no se repiten; otra, que el aviso trae la operación y el
+código, sin el texto de la base. La prueba de interfaz simula una falla de
+Supabase al pulsar «✓ Asistió» y comprueba el aviso en la tarjeta.
 Las pruebas usan datos ficticios y base en memoria. Las pruebas de interfaz se
 ejecutan desde `D:\` en mayúscula: con la ruta en minúscula el servidor local
 rechaza los archivos estáticos.

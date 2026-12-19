@@ -10,13 +10,15 @@ const equipo={APPGRD_DB_PROJECT:'appcmst',APPGRD_DB_PREFIX:'appgrd_',APPGRD_DB_R
 test('Recepción revisa capturas y texto localmente, conserva contactos elegidos y registra una encuesta', {timeout:140000},async t=>{
   const sql=[], network=[], errors=[];
   // Pausa una consulta para observar los skeletons mientras Supabase responde.
-  let pausa=null;
+  let pausa=null, fallo=null;
   const pausar=texto=>{let soltar;pausa={texto,espera:new Promise(ok=>soltar=ok)};return ()=>{pausa=null;soltar();};};
   const db=new PGlite();
   t.after(()=>db.close());
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
   for(const file of ['001_encuesta','002_agenda','003_acceso','004_asistencia','005_configuracion','006_preguntas'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
   const server=await startServer(0,{env:equipo,usageFile:null,covadongaQuery:async(_,statement)=>{
+    // Falla simulada de Supabase (una vez) para la consulta que contiene el texto indicado.
+    if(fallo&&statement.includes(fallo.texto)){const {code}=fallo;fallo=null;throw Object.assign(Error('falla simulada'),{code});}
     sql.push(statement);
     if(pausa&&statement.includes(pausa.texto))await pausa.espera;
     return (await db.query(statement)).rows[0].result;
@@ -215,6 +217,14 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelectorAll('.hecha').length===3);
   assert.ok(await page.$$eval('.marca',m=>m.some(x=>x.textContent==='Asistió ✓')));
+  // Si Supabase falla, «Asistió» avisa en la misma tarjeta con el código del error y el foco vuelve al botón.
+  fallo={texto:'insert into public.appgrd_covadonga_encuestas',code:'XX000'};
+  await page.$$eval('.paciente',c=>c.find(x=>x.querySelector('.persona').textContent.includes('Ejemplo Dos')).querySelector('.llego').click());
+  await page.waitForSelector('.paciente .fallo');
+  assert.equal(await page.$eval('.paciente .fallo',e=>e.textContent),'No se guardó «Asistió». No se pudo confirmar la operación en Supabase (código encuestas XX000). Actualiza los indicadores antes de reintentar.');
+  assert.match(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),/^Marcar que asistió: Ejemplo Dos, 10:30$/);
+  assert.deepEqual([fallo,(await page.$$('.hecha')).length],[null,3]);
+  await shot('asistio-fallo');
   // Las dos citas de Abril Luna quedan como reincidentes; Asistió no suma faltas.
   assert.deepEqual(await page.$$eval('.paciente',c=>c.filter(x=>x.querySelector('.reincide')).map(x=>x.querySelector('strong').textContent.includes('Abril Luna'))),[true,true]);
   await page.click('nav [data-go=indicadores]');

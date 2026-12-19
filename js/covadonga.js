@@ -137,7 +137,8 @@ const turnos=agenda({modo:()=>modo,api,operar,avisar:aviso,encuesta:{
       enForm('adicionales').querySelector('fieldset.adicional:not(:disabled) [name]')?.focus();
       return;
     }
-    guardarEncuesta(r,row,true);
+    // true si quedó guardada; false si falló (la tarjeta muestra el aviso junto al botón).
+    return guardarEncuesta(r,row,true);
   },
   eliminar(r){
     if(!abierta()||!confirm(`¿Eliminar la encuesta de ${r.nombre} (${r.hora})? La cita queda sin encuesta y los indicadores se recalculan.`))return;
@@ -188,7 +189,8 @@ async function api(ruta,body) {
 function limpiarPrivado(){
   modo='';datos=vacios();form.reset();turnos.limpiar();resetFiltros();catalogo=catalogoVacio();poblar();config.limpiar();panel();
 }
-async function operar(fn) {
+// enfocarError: false cuando el error también se muestra junto al botón (no se mueve la página).
+async function operar(fn,enfocarError=true) {
   if(ocupado) return;
   ocupado=true;controles();aviso();
   try {await fn();}
@@ -207,7 +209,7 @@ async function operar(fn) {
       $('acceso-texto').textContent='Escribe la clave de recepción. La sesión dura 8 horas en este navegador.';
       if(habia||e.message==='La clave no es correcta.')aviso(habia?'La sesión terminó. Ingresa de nuevo con la clave de recepción.':e.message,true,false);
       queueMicrotask(()=>$('ingreso').elements.clave.focus());
-    } else aviso(e.status?e.message:'No se confirmó la operación. Comprueba la conexión y actualiza los indicadores.',true);
+    } else aviso(e.status?e.message:'No se confirmó la operación. Comprueba la conexión y actualiza los indicadores.',true,enfocarError);
   } finally {ocupado=false;controles();}
 }
 // Valor en pesos con separador de miles mientras se escribe. valorAuto: lo propuso la prestación elegida.
@@ -516,7 +518,7 @@ function guardarEncuesta(paciente,row,rapida=false){
       :edicion?'Cambios guardados. Los indicadores se recalcularon.':modo==='demo'?'Encuesta de prueba agregada en esta pestaña.':'Encuesta guardada en Supabase.';
     try {await refrescar();aviso(listo,false,false);}
     catch{aviso('Encuesta guardada. Actualiza los indicadores para ver el cambio.',true);}
-  }).then(()=>{if(guardada)turnos.enfocar(rapida?paciente.cita:undefined);});
+  },!rapida).then(()=>{if(guardada)turnos.enfocar(rapida?paciente.cita:undefined);return guardada;});
 }
 
 const tabla=(cols,rows)=>`<div class="table"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;

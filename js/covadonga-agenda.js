@@ -21,6 +21,8 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
   // desplegada: cita con la tarjeta abierta. preparada: cita cargada en el formulario.
   // editando: cita con encuesta cuyo formulario está abierto para corregirla.
   let lista=[], abierto='', lectura, controles=[], prueba=[], desplegada=null, preparada=null, cargandoDia=false, editando=null, enfocar=null;
+  // fallos: aviso de «Asistió» que no se pudo guardar, por cita, para mostrarlo en la misma tarjeta.
+  const fallos=new Map();
   const dia=()=>$('dia').value, nuevo=$('nuevo');
   $('dia').value=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'});
   $('especialidad-agenda').value = especialidades.at(-1);
@@ -58,9 +60,17 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       llego.type='button';llego.className='outline llego';
       llego.setAttribute('aria-label',`Marcar que asistió: ${r.nombre}, ${r.hora}`);
       llego.title='Llegó a la cita: registra «Asistió» sin llenar la encuesta';
-      llego.onclick=()=>encuesta.asistio(r);
+      llego.onclick=async()=>{
+        fallos.delete(r.cita);
+        const ok=await encuesta.asistio(r);
+        if(ok!==false)return;
+        fallos.set(r.cita,$('mensaje').textContent||'No se pudo guardar.');
+        render();
+        $('lista').querySelector(`[data-cita="${r.cita}"]`)?.closest('.paciente').querySelector('.llego')?.focus();
+      };
       cabeza.append(llego);
     }
+    if(r.hecha)fallos.delete(r.cita);
     body.className='cuerpo';body.hidden=!abierta;
     const contacto=celda('p',`RUT ${r.rut||'sin dato'} · Teléfono `);
     contacto.className='contacto';
@@ -85,7 +95,13 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       botones.append(cambiar,borrar);
       body.append(botones);
     }
-    card.append(cabeza,body);
+    card.append(cabeza);
+    if(fallos.has(r.cita)){
+      const fallo=celda('p','No se guardó «Asistió». '+fallos.get(r.cita));
+      fallo.className='fallo';fallo.setAttribute('role','alert');
+      card.append(fallo);
+    }
+    card.append(body);
     return card;
   }
   function render() {

@@ -336,6 +336,7 @@ fieldset.adicional .chips{margin-top:8px}
 .cabeza{display:flex;align-items:center;min-width:0}
 .cabeza>.persona{flex:1;min-width:0}
 .llego{flex:none;margin:0 14px 0 0;padding:6px 14px;font-size:14px}
+.paciente .fallo{margin:0 15px 12px;padding:8px 12px;border-radius:8px;background:#fdecea;color:#8f2d20;font-size:14px}
 @media(max-width:600px){.cabeza{flex-wrap:wrap}.cabeza>.persona{flex-basis:100%}.llego{margin:-4px 15px 12px}}
 /* Prestación: campo con lista agrupada por especialidad (reemplaza a la lista nativa) */
 .combo{min-width:0}
