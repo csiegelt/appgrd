@@ -127,8 +127,6 @@ export function statement(action, row) {
         when exists(select 1 from nueva) or exists(select 1 from editada) then 'ok' else 'no_existe' end as result`;
   }
   // Encuestas registradas del mes, con su cita cifrada para que el servidor muestre día, hora y nombre.
-  if (action === 'registros/listar') return `select coalesce(jsonb_agg(to_jsonb(e)||jsonb_build_object('dia_hash',a.dia_hash,'cifrado',a.cifrado)),'[]'::jsonb) as result
-    from public.appgrd_covadonga_encuestas e left join public.appgrd_covadonga_agenda a using(cita_hash) where e.mes=${payload}->>'mes'`;
   if (action === 'registros/editar') return `with r as (select * from jsonb_populate_record(null::public.appgrd_covadonga_encuestas,${payload})),
     editada as (update public.appgrd_covadonga_encuestas e set ${encuestaCampos.map(c => c === 'respuestas' ? "respuestas=coalesce(r.respuestas,'{}'::jsonb)" : c + '=r.' + c)},categoria=${categoria}
       from r where e.cita_hash=r.cita_hash returning 1)
@@ -145,6 +143,10 @@ export function statement(action, row) {
   const historial = `coalesce((select jsonb_agg(jsonb_build_object('cita_hash',a.cita_hash,'dia_hash',a.dia_hash,
       'cifrado',a.cifrado,'mes',e.mes,'tipo',e.tipo))
     from public.appgrd_covadonga_agenda a join public.appgrd_covadonga_encuestas e using(cita_hash)),'[]'::jsonb)`;
+  // Encuestas del mes con su cita cifrada, e historial para contar las faltas previas de cada paciente.
+  if (action === 'registros/listar') return `select jsonb_build_object('filas',coalesce((select jsonb_agg(to_jsonb(e)||jsonb_build_object('dia_hash',a.dia_hash,'cifrado',a.cifrado))
+    from public.appgrd_covadonga_encuestas e left join public.appgrd_covadonga_agenda a using(cita_hash) where e.mes=${payload}->>'mes'),'[]'::jsonb),
+    'historial',${historial}) as result`;
   if(action==='agenda/dia')return `select jsonb_build_object('dia',coalesce((select jsonb_agg(jsonb_build_object(
       'cita_hash',a.cita_hash,'cifrado',a.cifrado,'hecha',e.cita_hash is not null,'tipo',e.tipo,
       'encuesta',case when e.cita_hash is null then null else to_jsonb(e)-'cita_hash'-'mes' end))

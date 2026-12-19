@@ -552,8 +552,9 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
   const fila=lista.find(r=>r.cita===nueva), legado=lista.find(r=>r.cita===null&&r.prestacion==='Consulta de prueba');
   assert.match(fila.id,/^[0-9a-f]{64}$/);
   assert.deepEqual({...fila,id:null},{id:null,mes:fixture.mes,tipo:'nsp',edad:fixture.edad,especialidad:fixture.especialidad,motivo:'otro',otro:fixture.otro,recuperacion:'pendiente',
-    prestacion:'test de marcha',valor:40000,categoria:'examen',profesional:'Dra. Ana Ejemplo',respuestas:{},cita:nueva,dia:'2027-01-03',hora:'09:00',nombre:'Prueba Registro',box:'A'});
-  assert.equal(legado.nombre,null);assert.equal(lista.filter(r=>r.nombre==='Abril Luna De Prueba').length,2);
+    prestacion:'test de marcha',valor:40000,categoria:'examen',profesional:'Dra. Ana Ejemplo',respuestas:{},cita:nueva,dia:'2027-01-03',hora:'09:00',nombre:'Prueba Registro',box:'A',previas:2});
+  // Mismo RUT que las dos faltas anteriores de la prueba: 2 faltas previas. Sin cita en la agenda, sin dato.
+  assert.equal(legado.nombre,null);assert.equal(legado.previas,null);assert.equal(lista.filter(r=>r.nombre==='Abril Luna De Prueba').length,2);
   assert.doesNotMatch(JSON.stringify(lista),/12345678-5|56900000000|cifrado|dia_hash/);
   assert.equal((await send('registros/listar',{mes:'2027-13'})).status,400);
   // Corrección a «Asistió»: sin motivo ni recuperación, y la categoría se recalcula con la prestación.
@@ -633,7 +634,7 @@ test('PostgreSQL y API por HTTP con datos sintéticos, permisos, unicidad y tota
     assert.equal(await result(statement('catalogo/guardar',{tabla:'prestaciones',id:null,nombre:'Prueba rol',categoria:'consulta',especialidad_id:rol.id,valor:1000,activo:true})),'ok');
     assert.equal(await result(statement('catalogo/eliminar',{tabla:'especialidades',id:rol.id})),'en_uso');
     assert.equal(await result(statement('registros/editar',{...encuesta({...fixture,motivo:'agenda',prestacion:'prueba ROL'}),cita:undefined,cita_hash:'e'.repeat(64)})),true);
-    assert.equal((await result(statement('registros/listar',{mes:fixture.mes}))).find(r=>r.cita_hash==='e'.repeat(64)).categoria,'consulta');
+    assert.equal((await result(statement('registros/listar',{mes:fixture.mes}))).filas.find(r=>r.cita_hash==='e'.repeat(64)).categoria,'consulta');
     assert.equal(await result(statement('registros/eliminar',{cita_hash:'e'.repeat(64)})),true);
     assert.equal(await result(statement('registros/eliminar',{cita_hash:'e'.repeat(64)})),false);
     // Preguntas: solo se guardan si nadie las cambió desde que se leyeron.

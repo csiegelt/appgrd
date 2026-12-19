@@ -103,9 +103,15 @@ Cinco secciones, con flechas del teclado para pasar entre ellas:
 - **Prestaciones**: nombre, categoría (**consulta**, **procedimiento** o
   **examen**), especialidad y valor en pesos. Sin especialidad, la prestación se
   ofrece en todas. La migración 005 crea 45 prestaciones base (21 consultas,
-  9 procedimientos y 15 exámenes) **sin valor**: fija los precios del centro con
-  **Editar**. La lista se filtra por nombre, categoría y especialidad, y muestra
-  cuántas prestaciones no tienen valor.
+  9 procedimientos y 15 exámenes) **sin valor**: fija los precios del centro
+  escribiéndolos en la columna **Valor** de la lista. Cada valor se guarda solo
+  al dejar de escribir (o al salir del campo) y la fila muestra «Guardando…»,
+  «✓ Guardado» o el error; Enter guarda y pasa a la fila siguiente (Mayús+Enter a
+  la anterior) y Escape descarta lo escrito. Los guardados van en orden, uno a la
+  vez, y mientras uno termina se puede seguir escribiendo en otra fila sin perder
+  el foco ni lo escrito. Vacío deja la prestación sin valor. **Editar** cambia el
+  resto de los datos. La lista se filtra por nombre, categoría y especialidad, y
+  muestra cuántas prestaciones no tienen valor.
 - **Especialidades**: las de la agenda, la encuesta y los indicadores. Se cargan
   las que ya usaba la app; «Sin dato» siempre está disponible. Una especialidad
   con profesionales o prestaciones no se elimina: desactívala o reasígnalos antes.
@@ -164,6 +170,12 @@ falta, por el nombre sin tildes. Solo cuentan las citas guardadas en la agenda
 con encuesta. El servidor descifra la agenda y entrega al navegador solo un
 identificador opaco, distinto en cada consulta, sin nombre ni RUT.
 
+**Pacientes reincidentes** (calculado) no es lo mismo que el motivo «Paciente
+reincidente», que recepción elige a mano en la encuesta. El motivo aparece en el
+Pareto y en el motivo principal aunque el cálculo dé 0 reincidentes. Por eso el
+formulario avisa si se elige ese motivo para un paciente sin faltas previas en la
+agenda, y el reporte de motivos lo marca.
+
 ## Consolidado mensual
 
 Reemplaza el ingreso manual de totales de Medilink y se calcula solo. Elige el
@@ -205,6 +217,19 @@ consultar Supabase.
   atendido y valor no percibido por prestación, ordenada por valor no percibido.
 - **Por categoría** y **Por profesional**: los mismos totales agrupados.
   **Lectura para decidir** indica qué categoría concentra el valor no percibido.
+- **Motivos y pacientes del mes**: un desplegable por motivo, ordenado por
+  cantidad, con la acción sugerida y la tabla de pacientes. Cada fila muestra
+  nombre, día y hora, box, especialidad, profesional, prestación, estado, si se
+  ocupó el cupo y el valor (registrado o estimado). Si el paciente faltó antes, la
+  fila lo marca con «↻ N faltas previas»; se reconoce por RUT o por nombre, con el
+  mismo criterio que la agenda. Si el motivo es «Paciente reincidente» y no hay
+  faltas previas, la fila lo advierte. **Abrir** lleva a la tarjeta del paciente en
+  la agenda, donde están el RUT y el teléfono. Los nombres se piden al servidor
+  solo al abrir el consolidado y se borran al salir de la página. El reporte no
+  muestra RUT ni teléfono, y el CSV sigue sin nombres.
+- **Imprimir reporte**: imprime el consolidado del mes con todos los motivos
+  desplegados, sin navegación ni botones, con el mes y la fecha de impresión. El
+  papel lleva nombres de pacientes: trátalo como un documento clínico.
 - **Totales**: cada tabla termina en una fila **Total** igual a las tarjetas.
   Las encuestas sin prestación o sin profesional van en su propia fila, «Sin
   prestación» o «Sin profesional».
@@ -381,7 +406,11 @@ verifica la salida, el consolidado mensual (indicadores, hallazgos, gráfico con
 detalle accesible y tabla), los skeleton de carga del panel y de la lista, el ingreso con clave de la app
 publicada (clave incorrecta, entrada y salida) con respuestas simuladas, y un
 ancho móvil de 375 píxeles con la tarjeta desplegada. En Configuración edita el
-valor de una prestación base, crea una especialidad (y rechaza el duplicado), un
+valor de una prestación base; escribe valores en la lista con el guardado de
+otra fila detenido y comprueba que el borrador y el foco se conservan, que se
+guardan en orden con su categoría, que baja el conteo «sin valor», que Enter
+pasa a la fila siguiente y que Escape descarta sin guardar (en prueba local,
+también un clic en otra fila justo cuando se guarda la anterior); crea una especialidad (y rechaza el duplicado), un
 profesional y una prestación, impide eliminar una especialidad en uso, elimina
 la prestación, lista las encuestas del mes, abre una en la agenda para
 corregirla con profesional y luego la elimina desde la tarjeta. En Preguntas de la
@@ -403,7 +432,11 @@ registrado y estimado en cada orden de referencia, sin valorizar los cupos
 recuperados, las anulaciones anticipadas ni «Asistió». También comprueba que las
 filas de cada tabla sumen lo mismo que las tarjetas y qué valor pide configurar
 cuando no hay referencia. La prueba de interfaz revisa la fila Total de las tablas
-y las tarjetas de Indicadores.
+y las tarjetas de Indicadores. La prueba de interfaz también revisa el reporte de motivos: el primer motivo
+desplegado, la marca de faltas previas, el estado del cupo y el botón Abrir. Revisa
+además que los nombres no aparezcan al recargar la página y el aviso al elegir
+«Paciente reincidente» sin faltas previas. La API devuelve las faltas previas en la
+lista del mes.
 Las pruebas usan datos ficticios y base en memoria. Las pruebas de interfaz se
 ejecutan desde `D:\` en mayúscula: con la ruta en minúscula el servidor local
 rechaza los archivos estáticos.

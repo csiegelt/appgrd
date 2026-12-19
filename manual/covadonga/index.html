@@ -127,6 +127,7 @@
           <h2><span class="step">3</span><span data-pregunta="motivo">Motivo principal</span></h2>
           <p data-ayuda="motivo">Elige una opción según la llamada o la revisión de la agenda.</p>
           <div id="motivos"></div>
+          <p id="aviso-motivo" class="aviso-motivo" role="status" hidden>Este paciente no tiene faltas previas en la agenda. Usa «Paciente reincidente» solo si faltó antes a otra cita.</p>
           <label id="detalle" hidden>Otro motivo, sin datos personales<input name="otro" maxlength="80" placeholder="Ej. Dificultad de transporte"></label>
         </fieldset>
       </div>
@@ -147,6 +148,7 @@
     <div class="card">
       <div class="row"><h2>Pareto de motivos</h2><label class="check"><input type="checkbox" id="incluir"> Incluir llamadas sin respuesta y rechazos</label></div>
       <p id="base"></p><div id="pareto"></div>
+      <button class="plain ver-pacientes" data-go="consolidado">Ver los pacientes de cada motivo en el consolidado →</button>
     </div>
     <div class="split"><div class="card"><h2>Eventos por edad</h2><div id="por-edad"></div></div><div class="card"><h2>Eventos por especialidad</h2><div id="por-especialidad"></div></div></div>
     <div class="card"><div class="row"><h2>Tasas del consolidado</h2><button class="plain" data-go="consolidado">Ver consolidado mensual →</button></div>
@@ -159,10 +161,16 @@
       <p class="sub">Automático: se calcula con las citas cargadas en la agenda y las encuestas registradas. No requiere ingresar totales.</p>
       <button class="outline" id="actualizar-consolidado">Actualizar</button>
     </div>
+    <p id="impreso" class="solo-impresion"></p>
     <div id="kpis" aria-live="polite"></div>
     <div class="split">
       <div class="card"><h2>Lectura para decidir</h2><ul id="hallazgos" class="hallazgos"></ul></div>
       <div class="card"><h2>Tasa combinada por mes</h2><p>Columnas por mes frente a la meta de 12 %. Pasa el cursor o usa Tab para ver el detalle.</p><div id="tendencia"></div></div>
+    </div>
+    <div class="card reporte-motivos">
+      <div class="row"><h2>Motivos y pacientes del mes</h2><button class="outline" id="imprimir-reporte">Imprimir reporte</button></div>
+      <p>Cada falta del mes (NSP y anulaciones con menos de 24 h o después del inicio) agrupada por motivo, con el paciente para contactarlo o abrir su encuesta. Despliega un motivo para ver la lista.</p>
+      <div id="motivos-mes"></div>
     </div>
     <div class="card">
       <h2>Prestaciones del mes</h2>
@@ -214,6 +222,8 @@
       </form>
       <div class="card">
         <div class="row"><h2>Prestaciones</h2><p class="sub" data-resumen></p></div>
+        <p class="sub">Escribe el valor en la lista: se guarda solo al dejar de escribir. Enter pasa a la siguiente fila y Escape descarta el cambio.</p>
+        <p class="sr" data-anuncio aria-live="polite"></p>
         <div class="cfg-filtros">
           <label>Buscar<input type="search" data-filtro="q" autocomplete="off" spellcheck="false" placeholder="Nombre de la prestación"></label>
           <label>Categoría<select data-filtro="categoria"></select></label>

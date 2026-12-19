@@ -328,14 +328,15 @@ fieldset.adicional .chips{margin-top:8px}
 .metrics.mini>div:first-child small{color:var(--muted)}
 .metrics.mini strong{font-size:25px}
 @media(max-width:700px){.pregunta{grid-template-columns:auto minmax(0,1fr)}.pregunta .acciones{grid-column:1/-1;justify-content:flex-start;max-width:none}}
-/* Tablas de Configuración apiladas en el celular: cada celda con el nombre de su columna */
+/* Tablas de Configuración y del reporte apiladas en el celular: cada celda con el nombre de su columna */
 @media(max-width:600px){
-  .cfg-tabla thead{display:none}
-  .cfg-tabla tr{display:grid;padding:8px 0;border-bottom:1px solid #e7eeee}
-  .cfg-tabla td{display:flow-root;border:0;padding:3px 0 3px 8.5em;white-space:normal}
-  .cfg-tabla td::before{content:attr(data-l);float:left;width:8em;margin-left:-8.5em;color:var(--muted);font-size:13px;font-weight:600}
-  .cfg-tabla td:last-child{width:auto;padding-left:0}
-  .cfg-tabla td:last-child::before{content:none}
+  :is(.cfg-tabla,.apilada) thead{display:none}
+  :is(.cfg-tabla,.apilada) tr{display:grid;padding:8px 0;border-bottom:1px solid #e7eeee}
+  :is(.cfg-tabla,.apilada) td{display:flow-root;border:0;padding:3px 0 3px 8.5em;white-space:normal;text-align:left}
+  :is(.cfg-tabla,.apilada) td::before{content:attr(data-l);float:left;width:8em;margin-left:-8.5em;color:var(--muted);font-size:13px;font-weight:600;text-align:left}
+  .cfg-tabla td:has(>.valor-linea)::before{line-height:46px}
+  :is(.cfg-tabla,.apilada) td:last-child{width:auto;padding-left:0}
+  :is(.cfg-tabla,.apilada) td:last-child::before{content:none}
   .cfg-tabla .acciones{justify-content:flex-start}
 }
 /* Encabezado de la tarjeta: el botón que despliega y, sin encuesta, «Asistió» de un clic */
@@ -363,3 +364,56 @@ button.combo-abrir:hover{background:#f1faf9}
 .combo-opcion[aria-selected=true]>span:after{content:' ✓';color:var(--teal)}
 .combo-vacio{margin:0;padding:12px 10px 6px;font-size:14px}
 @media(max-width:600px){.combo-lista{width:100%}}
+
+/* Reporte de motivos y pacientes: un desplegable por motivo con su tabla de pacientes */
+.resumen-motivos{margin-top:10px;font-size:15px}
+details.motivo{border:1px solid var(--line);border-radius:12px;margin-top:12px;background:white}
+details.motivo[open]{border-color:#b9d3d4}
+details.motivo>summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,200px) auto;gap:16px;align-items:center;padding:14px 16px;cursor:pointer;list-style:none;min-height:44px;border-radius:12px}
+details.motivo>summary::-webkit-details-marker{display:none}
+details.motivo>summary:hover{background:#f4f8fa}
+details.motivo>summary:focus-visible{outline:3px solid #1d5a8a;outline-offset:2px}
+.m-nombre b{display:block;font-size:16px;color:var(--ink)}
+.m-nombre b::before{content:"▸";display:inline-block;width:1.1em;color:var(--muted);transition:transform .15s}
+details.motivo[open] .m-nombre b::before{transform:rotate(90deg)}
+.m-nombre small,.m-valor small{display:block;font-size:13px}
+.m-valor{text-align:right}.m-valor b{font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
+details.motivo>.table,details.motivo>.accion-motivo{margin:0 16px 14px}
+.accion-motivo{padding:10px 14px;border-radius:10px;background:#eef6f5;color:#183544;font-size:14px}
+table.pacientes :is(td,th){vertical-align:top;white-space:normal;text-align:left}
+table.pacientes td small{display:block;font-size:13px}
+table.pacientes td:nth-child(6){text-align:right;white-space:nowrap}
+table.pacientes th:nth-child(6){text-align:right}
+.marcas{display:block}
+.chip{display:inline-block;margin:3px 4px 0 0;padding:1px 9px;border-radius:20px;font-size:13px;font-weight:650;line-height:1.5;white-space:nowrap;background:#eef3f4;color:var(--muted)}
+.chip.reincide{background:#fff1d6;color:#7a4a12}
+.chip.alerta{background:#fdecea;color:#8f2d20}
+.chip.bien{background:#e3f4ec;color:#1d6b45}
+.chip.mal{background:#fdecea;color:#8f2d20}
+button.abrir{min-height:44px;padding:6px 14px;font-size:14px}
+.ver-pacientes{margin-top:12px}
+.aviso-motivo{margin-top:10px;padding:8px 12px;border-radius:8px;background:#fff1d6;color:#7a4a12;font-size:14px}
+.solo-impresion{display:none}
+@media(max-width:600px){details.motivo>summary{grid-template-columns:minmax(0,1fr) auto}details.motivo>summary .barra{display:none}
+  details.motivo>.table,details.motivo>.accion-motivo{margin:0 12px 12px}}
+@media (prefers-reduced-motion:reduce){.m-nombre b::before{transition:none}}
+/* Impresión del consolidado: solo el reporte, sin navegación ni botones, con los motivos desplegados */
+@media print{
+  body{background:white}
+  nav,.back,footer,.consolidado-filtros,#estado,button,.ver-pacientes,.notice,#mensaje,#agenda,#indicadores,#configuracion{display:none!important}
+  header{position:static;box-shadow:none;border:0}
+  .solo-impresion{display:block;font-size:13px;color:#183544}
+  .card{box-shadow:none;border:1px solid #d8e3e5;break-inside:avoid-page}
+  details.motivo{break-inside:avoid-page}
+  details.motivo>summary:hover{background:none}
+  .table{overflow:visible}
+}
+
+/* Valor de la prestación editable en la lista de Configuración, con estado del autoguardado */
+.valor-linea{display:inline-flex;align-items:center;gap:4px;border:1px solid #cbdade;border-radius:8px;background:white;padding:0 10px;min-height:44px;color:var(--muted)}
+.valor-linea:focus-within{border-color:#1d5a8a;box-shadow:0 0 0 3px #1d5a8a33}
+.valor-linea input:not([type=radio],[type=checkbox]){border:0;margin:0;padding:8px 0;min-height:0;width:7em;text-align:right;background:transparent;font-variant-numeric:tabular-nums;color:var(--ink)}
+.valor-linea input:focus{outline:0}
+.estado-valor{display:block;min-height:1.4em;margin-top:2px;font-size:13px;color:var(--muted)}
+.estado-valor.guardado{color:#1d6b45}.estado-valor.error{color:#8f2d20;white-space:normal}
+@media(max-width:600px){.valor-linea{width:100%}.valor-linea input:not([type=radio],[type=checkbox]){width:100%}}

@@ -125,6 +125,85 @@ export function configuracion({ leer, cambiar, registros, operar, avisar }) {
     panel(t).querySelectorAll('[data-filtro]').forEach(el => { el.oninput = render; });
   }
 
+  // Valor de cada prestación editable en la misma lista, con autoguardado: al dejar de escribir, al salir del
+  // campo o con Enter (que pasa a la fila siguiente, como en una planilla). Escape descarta el cambio.
+  // Los guardados van en fila, uno tras otro; la lista se redibuja sin perder lo que se está escribiendo.
+  const listaP = panel('prestaciones').querySelector('[data-lista]'), anuncio = panel('prestaciones').querySelector('[data-anuncio]');
+  const estadosValor = new Map(), esperas = new Map();
+  let colaValor = Promise.resolve();
+  const guardadaP = id => leer().prestaciones.find(p => p.id === id);
+  const enPesos = v => v == null ? '' : v.toLocaleString('es-CL');
+  let firmaP = '';
+  const campoValor = id => listaP.querySelector(`input[data-valor="${id}"]`);
+  const textoEstado = { guardando:'Guardando…', guardado:'✓ Guardado', pendiente:'Sin guardar' };
+  function marcar(id, tipo, mensaje = '') {
+    clearTimeout(esperas.get('ok' + id));
+    if (tipo) estadosValor.set(id, { tipo, mensaje }); else estadosValor.delete(id);
+    const el = listaP.querySelector(`[data-estado-valor="${id}"]`);
+    if (el) { el.className = 'estado-valor ' + (tipo || ''); el.textContent = tipo === 'error' ? '⚠ ' + mensaje : textoEstado[tipo] || ''; }
+    // «✓ Guardado» se borra a los pocos segundos.
+    if (tipo === 'guardado') esperas.set('ok' + id, setTimeout(() => marcar(id, ''), 4000));
+  }
+  function guardarValor(id) {
+    clearTimeout(esperas.get(id));
+    const campo = campoValor(id), p = guardadaP(id);
+    if (!campo?.dataset.sucio || !p) return;
+    const texto = campo.value;
+    let item;
+    try { item = itemCatalogo('prestaciones', { ...p, valor:texto }); }
+    catch (err) { return marcar(id, 'error', err.message); }
+    campo.dataset.sucio = '';
+    if (item.valor === p.valor) return marcar(id, '');
+    marcar(id, 'guardando');
+    colaValor = colaValor.then(() => cambiar('guardar', 'prestaciones', item)).then(() => {
+      marcar(id, 'guardado');
+      anuncio.textContent = `Valor de ${p.nombre} guardado: ${item.valor === null ? 'sin valor' : pesos(item.valor)}.`;
+    }, err => {
+      // Se conserva lo escrito para reintentar al volver a editar o con Enter.
+      const c = campoValor(id);
+      if (c && !c.dataset.sucio) { c.value = texto; c.dataset.sucio = '1'; }
+      const mensaje = err?.status ? err.message : 'No se guardó. Revisa la conexión y pulsa Enter para reintentar.';
+      marcar(id, 'error', mensaje);
+      anuncio.textContent = `No se guardó el valor de ${p.nombre}. ${mensaje}`;
+    });
+  }
+  listaP.addEventListener('input', e => {
+    const campo = e.target.closest('input[data-valor]');
+    if (!campo) return;
+    const d = campo.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 8), id = Number(campo.dataset.valor);
+    campo.value = d ? Number(d).toLocaleString('es-CL') : '';
+    campo.dataset.sucio = campo.value !== enPesos(guardadaP(id)?.valor) ? '1' : '';
+    clearTimeout(esperas.get(id));
+    if (!campo.dataset.sucio) return marcar(id, '');
+    marcar(id, 'pendiente');
+    esperas.set(id, setTimeout(() => guardarValor(id), 900));
+  });
+  listaP.addEventListener('focusout', e => {
+    const campo = e.target.closest?.('input[data-valor]');
+    if (campo?.dataset.sucio && listaP.contains(campo)) guardarValor(Number(campo.dataset.valor));
+  });
+  listaP.addEventListener('keydown', e => {
+    const campo = e.target.closest('input[data-valor]');
+    if (!campo) return;
+    const id = Number(campo.dataset.valor);
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!campo.dataset.sucio && estadosValor.get(id)?.tipo === 'error') campo.dataset.sucio = '1';
+      guardarValor(id);
+      const campos = [...listaP.querySelectorAll('input[data-valor]')], siguiente = campos[campos.indexOf(campo) + (e.shiftKey ? -1 : 1)];
+      if (siguiente) { siguiente.focus(); siguiente.select(); }
+    } else if (e.key === 'Escape' && campo.dataset.sucio) {
+      e.preventDefault();
+      clearTimeout(esperas.get(id));
+      campo.value = enPesos(guardadaP(id)?.valor);
+      campo.dataset.sucio = '';
+      marcar(id, '');
+    }
+  });
+  const celdaValor = p => { const e = estadosValor.get(p.id);
+    return `<span class="valor-linea"><span aria-hidden="true">$</span><input data-valor="${p.id}" inputmode="numeric" maxlength="11" autocomplete="off" value="${enPesos(p.valor)}" placeholder="Sin valor" aria-label="Valor de ${html(p.nombre)} en pesos"></span>` +
+      `<small class="estado-valor ${e?.tipo || ''}" data-estado-valor="${p.id}">${e ? (e.tipo === 'error' ? '⚠ ' + html(e.mensaje) : textoEstado[e.tipo]) : ''}</small>`; };
+
   // Preguntas de la encuesta: formulario con editor de opciones y la encuesta completa, en orden.
   const fp = formulario('preguntas'), ep = fp.elements, editorOp = fp.querySelector('[data-opciones]'), listaOp = fp.querySelector('[data-lista-opciones]');
   const agregarOp = fp.querySelector('[data-agregar-opcion]');
@@ -296,10 +375,24 @@ export function configuracion({ leer, cambiar, registros, operar, avisar }) {
     const sinValor = c.prestaciones.filter(p => p.valor === null).length;
     panel('prestaciones').querySelector('[data-resumen]').textContent = [cantidad(c.prestaciones.length, 'prestación', 'prestaciones'),
       ...orden.map(k => cantidad(c.prestaciones.filter(p => p.categoria === k).length, ...plural[k])), ...(sinValor ? [sinValor + ' sin valor'] : [])].join(' · ');
-    panel('prestaciones').querySelector('[data-lista]').innerHTML = prestaciones.length ? tabla(['Prestación', 'Categoría', 'Especialidad', { t:'Valor', num:true }, 'Estado', ''],
-      prestaciones.map(p => [html(p.nombre), `<span class="etiqueta ${p.categoria}">${categorias[p.categoria]}</span>`, html(nombreEsp(p.especialidad_id) || 'Todas'),
-        p.valor === null ? '<span class="sin-valor">Sin valor</span>' : pesos(p.valor), estado(p.activo, 'a'), acciones(p.id, p.nombre)]))
-      : vacio(c.prestaciones.length ? 'Ninguna prestación coincide con la búsqueda.' : 'Aún no hay prestaciones. Agrega la primera con el formulario.');
+    // Si solo cambiaron valores (autoguardado), las filas se actualizan en su lugar: no se pierden el foco,
+    // lo que se escribe en otra fila ni un clic que llega justo cuando termina un guardado.
+    const firma = prestaciones.length ? JSON.stringify(prestaciones.map(p => [p.id, p.nombre, p.categoria, nombreEsp(p.especialidad_id), p.activo])) : 'vacia:' + c.prestaciones.length;
+    if (firma === firmaP) {
+      for (const p of prestaciones) { const i = campoValor(p.id), v = enPesos(p.valor); if (i && !i.dataset.sucio && i.value !== v) i.value = v; }
+    } else {
+      // Al redibujar se conservan lo que se está escribiendo y el foco.
+      const borradores = new Map([...listaP.querySelectorAll('input[data-valor]')].filter(i => i.dataset.sucio).map(i => [i.dataset.valor, i.value]));
+      const activo = document.activeElement, foco = activo?.matches?.('input[data-valor]') && listaP.contains(activo)
+        ? { id:activo.dataset.valor, desde:activo.selectionStart, hasta:activo.selectionEnd } : null;
+      listaP.innerHTML = prestaciones.length ? tabla(['Prestación', 'Categoría', 'Especialidad', { t:'Valor', num:true }, 'Estado', ''],
+        prestaciones.map(p => [html(p.nombre), `<span class="etiqueta ${p.categoria}">${categorias[p.categoria]}</span>`, html(nombreEsp(p.especialidad_id) || 'Todas'),
+          celdaValor(p), estado(p.activo, 'a'), acciones(p.id, p.nombre)]))
+        : vacio(c.prestaciones.length ? 'Ninguna prestación coincide con la búsqueda.' : 'Aún no hay prestaciones. Agrega la primera con el formulario.');
+      for (const [id, v] of borradores) { const i = campoValor(id); if (i) { i.value = v; i.dataset.sucio = '1'; } }
+      if (foco) { const i = campoValor(foco.id); if (i) { i.focus({ preventScroll:true }); try { i.setSelectionRange(foco.desde, foco.hasta); } catch {} } }
+    }
+    firmaP = firma;
 
     const qe = normal(filtro('especialidades', 'q').value), usos = (k, id) => c[k].filter(x => x.especialidad_id === id).length;
     const especialidades = c.especialidades.filter(e => normal(e.nombre).includes(qe)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));

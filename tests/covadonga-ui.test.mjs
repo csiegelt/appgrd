@@ -156,7 +156,12 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   // Prestación y valor en pesos, con separador de miles al escribir.
   await page.type('[name=prestacion]','Consulta cardiología');await page.type('[name=valor]','25000');
   assert.equal(await page.$eval('[name=valor]',e=>e.value),'25.000');
-  await page.click('[value=agenda]');await page.click('[value=si]');await page.click('#guardar');
+  // «Paciente reincidente» sin faltas previas en la agenda: aviso para revisar el motivo, sin bloquear.
+  await page.click('[name=motivo][value=reincidente]');
+  assert.equal(await page.$eval('#aviso-motivo',e=>e.hidden),false);
+  await page.click('[value=agenda]');
+  assert.equal(await page.$eval('#aviso-motivo',e=>e.hidden),true);
+  await page.click('[value=si]');await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('guardada'));
   await page.waitForSelector('#registro > #encuesta:not(.en-tarjeta)');
   assert.match(await page.$eval('.hecha .marca',e=>e.textContent),/No asistió \(NSP\) ✓/);
@@ -259,6 +264,16 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   for(const id of ['#prestaciones-mes','#categorias-mes','#profesionales-mes'])
     assert.equal(await page.$eval(id+' tfoot',e=>e.textContent),'Total12$18.000$25.000',id);
   assert.match(await page.$eval('#profesionales-mes tbody',e=>e.textContent),/^Sin profesional12\$18\.000\$25\.000$/);
+  // Motivos y pacientes del mes: un desplegable por motivo (el primero abierto) con el paciente, su cita y sus faltas previas.
+  await page.waitForSelector('#motivos-mes details.motivo');
+  assert.deepEqual(await page.$$eval('#motivos-mes details.motivo',d=>d.map(x=>x.open)),[true,false]);
+  assert.match(await page.$eval('#motivos-mes .resumen-motivos',e=>e.textContent),/^2 faltas en 2 motivos; todas son de pacientes con faltas previas\. \$25\.000 no percibido\.$/);
+  const filasMotivo=await page.$$eval('#motivos-mes tbody tr',t=>t.map(r=>[...r.cells].map(c=>c.dataset.l)));
+  assert.deepEqual(filasMotivo[0],['Paciente','Cita','Atención','Estado','Cupo','Valor',null]);
+  for(const texto of await page.$$eval('#motivos-mes tbody tr td:first-child',t=>t.map(x=>x.textContent)))
+    assert.equal(texto,'Abril Luna Del Valle↻ 1 falta previa');
+  assert.match(await page.$eval('#motivos-mes details[open] button.abrir',e=>e.getAttribute('aria-label')),/^Abrir la cita de Abril Luna Del Valle, \S+ \d+ \S+ 09:15$/);
+  assert.deepEqual(await page.$$eval('#motivos-mes tbody td[data-l=Cupo]',t=>t.map(x=>x.textContent).sort()),['✓ Se ocupó','✕ No se ocupó']);
   assert.equal((await page.$$('#tendencia .columna.actual')).length,1);
   await page.$eval('#tendencia .mes',e=>e.focus());
   assert.match(await page.$eval('#tendencia .tooltip:not([hidden])',e=>e.textContent),/50,0 %.*2 faltas de 4 citas/);
@@ -298,7 +313,36 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('#cfg-prestaciones [data-guardar]');
   await listo('Consulta cardiología quedó actualizada');
   assert.equal(await page.$eval('#cfg-prestaciones [data-titulo]',e=>e.textContent),'Nueva prestación');
-  assert.match(await page.$eval('#cfg-prestaciones [data-lista]',e=>e.textContent),/Consulta cardiologíaConsultaCardiología\$30\.000Activa/);
+  const enLinea=n=>`#cfg-prestaciones [aria-label="Valor de ${n} en pesos"]`;
+  assert.equal(await page.$eval(enLinea('Consulta cardiología'),e=>e.value),'30.000');
+  // Valor en la misma lista con autoguardado. Mientras se guarda una fila se escribe en otra sin perder lo escrito.
+  const estadoLinea=(n,t)=>page.waitForFunction((s,t)=>document.querySelector(s)?.closest('td').querySelector('.estado-valor').textContent===t,{},enLinea(n),t);
+  const guardadosValor=()=>network.filter(r=>r.url.endsWith('/catalogo/guardar')).map(r=>JSON.parse(r.payload)).filter(p=>p.tabla==='prestaciones');
+  const antes=guardadosValor().length;
+  const soltarValor=pausar('null::public.appgrd_covadonga_prestaciones');
+  await page.click(enLinea('Ecocardiograma'));
+  await page.keyboard.type('45000');
+  assert.equal(await page.$eval(enLinea('Ecocardiograma'),e=>e.value),'45.000');
+  await estadoLinea('Ecocardiograma','Guardando…');
+  await page.click(enLinea('Electrocardiograma'));
+  await page.keyboard.type('12000');
+  soltarValor();
+  await estadoLinea('Ecocardiograma','✓ Guardado');
+  // La lista se redibujó con el primer guardado: lo escrito en la otra fila y el foco siguen ahí.
+  assert.deepEqual(await page.$eval(enLinea('Electrocardiograma'),e=>[e.value,document.activeElement===e]),['12.000',true]);
+  await page.waitForFunction(()=>document.querySelector('#cfg-prestaciones [data-resumen]').textContent.endsWith('42 sin valor'));
+  assert.deepEqual(guardadosValor().slice(antes).map(p=>[p.nombre,p.valor,p.categoria]),[['Ecocardiograma',45000,'examen'],['Electrocardiograma',12000,'examen']]);
+  // Enter pasa a la fila siguiente; Escape descarta lo escrito sin guardar.
+  await page.focus(enLinea('Electrocardiograma'));
+  await page.keyboard.press('Enter');
+  const siguiente=await page.evaluate(()=>document.activeElement.getAttribute('aria-label'));
+  assert.match(siguiente,/^Valor de .+ en pesos$/);assert.notEqual(siguiente,'Valor de Electrocardiograma en pesos');
+  await page.keyboard.type('999');
+  assert.equal(await page.evaluate(()=>document.activeElement.closest('td').querySelector('.estado-valor').textContent),'Sin guardar');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await page.evaluate(()=>[document.activeElement.value,document.activeElement.closest('td').querySelector('.estado-valor').textContent]),['','']);
+  await new Promise(r=>setTimeout(r,1200));
+  assert.equal(guardadosValor().length,antes+2);
   await page.click('#tab-especialidades');
   assert.equal(await page.$eval('#cfg-prestaciones',e=>e.hidden),true);
   await page.type('#cfg-especialidades [name=nombre]','Broncopulmonar');
@@ -323,7 +367,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.type(valorCfg,'35000');
   await page.click('#cfg-prestaciones [data-guardar]');
   await listo('Test de marcha quedó agregada');
-  assert.equal(await resumenCfg(),'46 prestaciones · 21 consultas · 9 procedimientos · 16 exámenes · 44 sin valor');
+  assert.equal(await resumenCfg(),'46 prestaciones · 21 consultas · 9 procedimientos · 16 exámenes · 42 sin valor');
   await page.select('#cfg-prestaciones [data-filtro=categoria]','examen');
   assert.equal((await page.$$('#cfg-prestaciones tbody tr')).length,16);
   await shot('configuracion');
@@ -336,7 +380,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('#tab-prestaciones');
   await accion('prestaciones','Eliminar Test de marcha');
   await listo('Se eliminó «Test de marcha».');
-  assert.equal(await resumenCfg(),'45 prestaciones · 21 consultas · 9 procedimientos · 15 exámenes · 44 sin valor');
+  assert.equal(await resumenCfg(),'45 prestaciones · 21 consultas · 9 procedimientos · 15 exámenes · 42 sin valor');
   // Preguntas de la encuesta: la encuesta completa en orden; las adicionales se crean, ordenan, editan y eliminan.
   await page.click('#tab-preguntas');
   const pq='#cfg-preguntas', resumenPreguntas=()=>page.$eval(pq+' [data-resumen]',e=>e.textContent);
@@ -496,6 +540,14 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('#demo');
   assert.equal(await page.$eval('#estado',e=>e.textContent),'Prueba local');
   assert.equal(await page.$eval('#salir',e=>e.hidden),false);
+  // En prueba el guardado es inmediato: un clic en otra fila justo cuando se guarda la anterior no pierde el foco.
+  await page.click('nav [data-go=configuracion]');
+  await page.click(enLinea('Holter de ritmo 24 h'));
+  await page.keyboard.type('5000');
+  await page.click(enLinea('Holter de presión arterial'));
+  await page.keyboard.type('7000');
+  assert.deepEqual(await page.$eval(enLinea('Holter de ritmo 24 h'),e=>[e.value,e.closest('td').querySelector('.estado-valor').textContent]),['5.000','✓ Guardado']);
+  assert.deepEqual(await page.$eval(enLinea('Holter de presión arterial'),e=>[e.value,document.activeElement===e]),['7.000',true]);
   // Modo de prueba: Pareto con línea acumulada y preguntas adicionales de ejemplo en el consolidado.
   await page.setViewport({width:1390,height:1000});
   await page.click('nav [data-go=indicadores]');

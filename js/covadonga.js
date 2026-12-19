@@ -1,5 +1,5 @@
 import { edades, especialidades, motivos, eventos, recuperaciones, encuesta, analizar, tasas, reincidencia, consolidar, hallazgos, meta, pesos,
-  categorias, catalogoInicial, editarCatalogo, configEncuesta, seAplica, resumenRespuestas, aplicaPregunta, opcionesSiNo, porcentaje, tarifario } from './covadonga-datos.js';
+  categorias, catalogoInicial, editarCatalogo, configEncuesta, seAplica, resumenRespuestas, aplicaPregunta, opcionesSiNo, porcentaje, tarifario, valorizar, esFalta } from './covadonga-datos.js';
 import { agenda } from './covadonga-agenda.js';
 import { configuracion } from './covadonga-config.js';
 import { combo } from './covadonga-combo.js';
@@ -32,6 +32,9 @@ const textos={
 };
 const vacios=()=>({encuestas:[],meses:[],citas:[],reincidencia:[],respuestas:[]});
 let datos=vacios(), modo='', seleccion=null, ocupado=false, vista='agenda', conectando=false, cargandoPanel=false, clave=false;
+// Reporte de motivos: lista del mes ya consultada (se descarta al actualizar) y motivos desplegados
+// por recepción (null = el primero, la primera vez).
+let detalle={mes:null,filas:null,pedido:null}, abiertos=null;
 function options(el, items, placeholder) {
   el.replaceChildren(...(placeholder===undefined?[]:[new Option(placeholder,'')]));
   if(Array.isArray(items)) items.forEach(v=>el.add(new Option(v,v)));
@@ -86,6 +89,8 @@ function condicionar() {
   enForm('detalle').hidden=form.querySelector('[name=motivo]:checked')?.value!=='otro';
   field('otro').required=!enForm('detalle').hidden;
   if(enForm('detalle').hidden) field('otro').value='';
+  // «Paciente reincidente» sin faltas previas en la agenda: aviso para revisar el motivo (no bloquea).
+  enForm('aviso-motivo').hidden=!(form.querySelector('[name=motivo]:checked')?.value==='reincidente'&&seleccion?.previas===0);
 }
 form.onchange=e=>{
   // La especialidad filtra los profesionales y las prestaciones sugeridas.
@@ -192,7 +197,8 @@ async function api(ruta,body) {
   return d;
 }
 function limpiarPrivado(){
-  modo='';datos=vacios();form.reset();turnos.limpiar();resetFiltros();catalogo=catalogoVacio();poblar();config.limpiar();panel();
+  modo='';datos=vacios();form.reset();turnos.limpiar();resetFiltros();catalogo=catalogoVacio();poblar();config.limpiar();
+  detalle={mes:null,filas:null,pedido:null};abiertos=null;$('motivos-mes').replaceChildren();panel();
 }
 // enfocarError: false cuando el error también se muestra junto al botón (no se mueve la página).
 async function operar(fn,enfocarError=true) {
@@ -406,14 +412,20 @@ function respuestasPanel(){
     propias.push({mes:r.mes,tipo:r.tipo,pregunta:k,valor:cfg.adicionales.find(p=>String(p.id)===k)?.tipo==='texto'?null:v,n:r.n});
   return [...datos.respuestas,...propias];
 }
+// Encuestas del mes con el paciente (sin RUT ni teléfono) y sus faltas previas.
+async function listarMes(m){
+  if(modo!=='demo')return api('registros/listar',{mes:m});
+  // Modo de prueba: solo las encuestas registradas en esta pestaña, con su cita de prueba.
+  const diaDe=cita=>turnos.demoCita(cita)?.dia??'';
+  return datos.encuestas.filter(r=>r.cita&&r.mes===m).map(r=>{const c=turnos.demoCita(r.cita), ev=datos.reincidencia.find(e=>e.cita===r.cita);
+    const previas=ev&&c?datos.reincidencia.filter(e=>e.p===ev.p&&e.cita!==r.cita&&esFalta(e.tipo)&&diaDe(e.cita)<=c.dia).length:null;
+    return {...r,id:r.cita,dia:c?.dia??null,hora:c?.hora??null,nombre:c?.nombre??null,box:c?.box??null,previas};});
+}
 const config=configuracion({leer:()=>catalogo,cambiar:cambiarCatalogo,operar,avisar:aviso,registros:{
   meses:()=>[...new Set([mes,...datos.encuestas.map(r=>r.mes)])].sort().reverse(),
   async listar(m){
     if(!abierta())return [];
-    if(modo!=='demo')return api('registros/listar',{mes:m});
-    // Modo de prueba: solo las encuestas registradas en esta pestaña, con su cita de prueba.
-    return datos.encuestas.filter(r=>r.cita&&r.mes===m).map(r=>{const c=turnos.demoCita(r.cita);
-      return {...r,id:r.cita,dia:c?.dia??null,hora:c?.hora??null,nombre:c?.nombre??null,box:c?.box??null};});
+    return listarMes(m);
   },
   async eliminar(r){
     if(modo==='demo')quitarDemo(r.cita);else await api('registros/eliminar',{id:r.id});
@@ -423,7 +435,7 @@ const config=configuracion({leer:()=>catalogo,cambiar:cambiarCatalogo,operar,avi
   editar(r){turnos.editar(r.dia,r.cita);ir('agenda');}
 }});
 function actualizar(data){
-  datos={...vacios(),...data};
+  datos={...vacios(),...data};detalle.mes=null;
   if(data.catalogo)usarCatalogo(data.catalogo);else poblar();
   const k=$('periodo').value, c=$('mes-consolidado').value;
   const meses=[...new Set([...datos.encuestas,...datos.citas].map(r=>r.mes))].sort().reverse();
@@ -589,7 +601,7 @@ function consolidado(filas){
   const i=filas.findIndex(m=>m.mes===$('mes-consolidado').value), m=filas[i], p=i>0?filas[i-1]:null;
   if(!m){
     $('kpis').innerHTML='<p class="empty">Aún no hay citas ni encuestas para consolidar. Carga la agenda del día y registra la encuesta de quienes no asisten.</p>';
-    $('hallazgos').replaceChildren();$('tendencia').innerHTML=$('evolucion').innerHTML=$('prestaciones-mes').innerHTML=$('categorias-mes').innerHTML=$('profesionales-mes').innerHTML=$('respuestas-mes').innerHTML='';
+    $('hallazgos').replaceChildren();$('tendencia').innerHTML=$('evolucion').innerHTML=$('prestaciones-mes').innerHTML=$('categorias-mes').innerHTML=$('profesionales-mes').innerHTML=$('respuestas-mes').innerHTML=$('motivos-mes').innerHTML='';
     return;
   }
   const ant=k=>p&&{mes:p.mes,valor:p[k]};
@@ -623,7 +635,85 @@ function consolidado(filas){
       num(r.agendadas),num(r.atendidas),r.nsp,r.tardias,pct1(r.nspPct),pct1(r.combinada),r.perdidos,valorTexto(r.valorPerdido,r.valorEstimado),r.reincidentes]));
   $('evolucion').querySelectorAll('[data-mes]').forEach(b=>b.onclick=()=>{$('mes-consolidado').value=b.dataset.mes;panel();});
   respuestasMes(m.mes);
+  motivosMes(m.mes);
 }
+// Reporte de motivos con los pacientes del mes. Los nombres se piden solo al ver el consolidado.
+function motivosMes(m){
+  const caja=$('motivos-mes');
+  if(vista!=='consolidado'||!modo)return;
+  if(detalle.mes===m)return pintarMotivos(detalle.filas);
+  if(detalle.pedido?.mes===m)return;
+  caja.innerHTML=lineasEsq(4);caja.setAttribute('aria-busy','true');
+  const pedido={mes:m};detalle.pedido=pedido;
+  listarMes(m).then(filas=>{
+    if(detalle.pedido!==pedido)return;
+    detalle={mes:m,filas,pedido:null};
+    if($('mes-consolidado').value===m)pintarMotivos(filas);
+  },e=>{
+    if(detalle.pedido!==pedido)return;
+    detalle.pedido=null;caja.removeAttribute('aria-busy');
+    caja.innerHTML=`<div class="empty"><p>${html(e.status?e.message:'No se pudo cargar el detalle de pacientes. Comprueba la conexión.')}</p><button class="outline" data-reintentar>Reintentar</button></div>`;
+    caja.querySelector('[data-reintentar]').onclick=()=>motivosMes(m);
+  });
+}
+const fechaCorta=d=>new Date(d+'T12:00:00').toLocaleDateString('es-CL',{weekday:'short',day:'numeric',month:'short'});
+const estadoCorto={nsp:'No asistió',tardia:'Anuló < 24 h',posterior:'Anuló tras el inicio'};
+const cupo={si:['bien','✓ Se ocupó'],no:['mal','✕ No se ocupó'],pendiente:['neutro','? Sin verificar']};
+function pintarMotivos(filas){
+  const caja=$('motivos-mes');caja.removeAttribute('aria-busy');
+  const cfg=cfgEnc(), tarifa=tarifario(catalogo,datos.encuestas);
+  const faltas=filas.filter(r=>esFalta(r.tipo)), anticipadas=filas.filter(r=>r.tipo==='anticipada').length;
+  const nota=anticipadas?` No incluye ${cantidad(anticipadas,'anulación','anulaciones')} con 24 h o más, que no cuentan como falta.`:'';
+  if(!faltas.length)return caja.innerHTML=`<p class="empty">Sin faltas registradas este mes.${nota}</p>`;
+  // Una encuesta por fila: su valor registrado o estimado, como en las tarjetas.
+  const valorDe=rs=>valorizar(rs.map(r=>({...r,n:1,con_valor:r.valor==null?0:1})),tarifa);
+  const opcion=c=>cfg.motivo.opciones.find(o=>o.codigo===c), orden=c=>{const i=cfg.motivo.opciones.findIndex(o=>o.codigo===c);return i<0?999:i;};
+  const grupos=new Map();
+  for(const r of faltas){const k=r.motivo||'';if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(r);}
+  const lista=[...grupos].sort((a,b)=>b[1].length-a[1].length||orden(a[0])-orden(b[0]));
+  const max=lista[0][1].length, total=valorDe(faltas);
+  const conPrevias=faltas.filter(r=>r.previas>0).length;
+  if(abiertos===null)abiertos=new Set([lista[0][0]]);
+  const fila=r=>{
+    const v=valorDe([r]), nombre=r.nombre?html(r.nombre):'<span class="sin-dato">Cita sin agenda</span>';
+    const marcas=[r.previas>0?`<span class="chip reincide">↻ ${cantidad(r.previas,'falta previa','faltas previas')}</span>`:'',
+      r.motivo==='reincidente'&&r.previas===0?'<span class="chip alerta">Sin faltas previas en la agenda</span>':''].join('');
+    const valor=r.recuperacion==='si'?'<span class="sin-dato">Cupo ocupado</span>':r.valor!=null?pesos(r.valor):v.estimado?'≈ '+pesos(v.estimado):'<span class="sin-dato">Sin valor</span>';
+    const [clase,texto]=cupo[r.recuperacion]||cupo.pendiente;
+    return `<tr><td data-l="Paciente"><strong>${nombre}</strong>${marcas?`<span class="marcas">${marcas}</span>`:''}${r.motivo==='otro'&&r.otro?`<small>«${html(r.otro)}»</small>`:''}</td>
+      <td data-l="Cita">${r.dia?`${html(fechaCorta(r.dia))} · ${html(r.hora||'')}`:'—'}${r.box?`<small>${html(r.box)}</small>`:''}</td>
+      <td data-l="Atención">${html(r.especialidad)}<small>${html(r.profesional||'Sin profesional')}${r.prestacion?' · '+html(r.prestacion):''}</small></td>
+      <td data-l="Estado">${estadoCorto[r.tipo]||html(eventos[r.tipo]||r.tipo)}</td>
+      <td data-l="Cupo"><span class="chip ${clase}">${texto}</span></td>
+      <td data-l="Valor">${valor}</td>
+      <td>${r.dia&&r.cita?`<button class="outline abrir" data-cita="${html(r.cita)}" aria-label="Abrir la cita de ${html(r.nombre||'paciente')}, ${html(fechaCorta(r.dia))} ${html(r.hora||'')}">Abrir</button>`:''}</td></tr>`;
+  };
+  const previasTexto=!conPrevias?'':conPrevias===faltas.length?(faltas.length===1?'; es de un paciente con faltas previas':'; todas son de pacientes con faltas previas')
+    :`; ${conPrevias} ${conPrevias===1?'es':'son'} de pacientes con faltas previas`;
+  caja.innerHTML=`<p class="resumen-motivos">${cantidad(faltas.length,'falta','faltas')} en ${cantidad(lista.length,'motivo','motivos')}${previasTexto}. ${valorTexto(total.total,total.estimado)} no percibido.${nota}</p>`+
+    lista.map(([codigo,rs])=>{
+      const o=opcion(codigo), v=valorDe(rs), recuperados=rs.filter(r=>r.recuperacion==='si').length;
+      const ordenados=[...rs].sort((a,b)=>(a.dia||'9').localeCompare(b.dia||'9')||(a.hora||'').localeCompare(b.hora||''));
+      return `<details class="motivo" data-motivo="${html(codigo)}"${abiertos.has(codigo)?' open':''}>
+        <summary><span class="m-nombre"><b>${html(o?.nombre||codigo||'Sin motivo')}</b><small>${cantidad(rs.length,'paciente','pacientes')} · ${pct1(100*rs.length/faltas.length)} de las faltas · ${cantidad(recuperados,'cupo recuperado','cupos recuperados')}</small></span>
+          <span class="barra simple" aria-hidden="true"><i data-w="${100*rs.length/max}"></i></span>
+          <span class="m-valor"><b>${valorTexto(v.total,v.estimado)}</b><small>no percibido</small></span></summary>
+        ${o?.accion?`<p class="accion-motivo"><b>Acción sugerida:</b> ${html(o.accion)}</p>`:''}
+        <div class="table"><table class="apilada pacientes"><thead><tr><th>Paciente</th><th>Cita</th><th>Atención</th><th>Estado</th><th>Cupo</th><th>Valor</th><th><span class="sr">Acciones</span></th></tr></thead>
+        <tbody>${ordenados.map(fila).join('')}</tbody></table></div></details>`;
+    }).join('');
+  anchos(caja);
+  caja.querySelectorAll('details.motivo').forEach(d=>d.addEventListener('toggle',()=>{d.open?abiertos.add(d.dataset.motivo):abiertos.delete(d.dataset.motivo);}));
+  caja.querySelectorAll('button.abrir').forEach(b=>b.onclick=()=>{const r=filas.find(x=>x.cita===b.dataset.cita);if(r){turnos.editar(r.dia,r.cita);ir('agenda');}});
+}
+// Imprimir: el reporte del mes con todos los motivos desplegados.
+$('imprimir-reporte').onclick=()=>{
+  const cerrados=[...document.querySelectorAll('#motivos-mes details:not([open])')];
+  cerrados.forEach(d=>d.open=true);
+  $('impreso').textContent=`Covadonga · Consolidado de ${nombreMes($('mes-consolidado').value)} · impreso el ${new Date().toLocaleDateString('es-CL')}`;
+  addEventListener('afterprint',()=>cerrados.forEach(d=>d.open=false),{once:true});
+  print();
+};
 // Preguntas adicionales del mes: por opción, encuestas y faltas (barra de dos partes con leyenda y tabla).
 function respuestasMes(elegido){
   const cfg=cfgEnc(), preguntas=resumenRespuestas(respuestasPanel(),elegido,cfg);
