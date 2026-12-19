@@ -15,7 +15,7 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   const db=new PGlite();
   t.after(()=>db.close());
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
-  for(const file of ['001_encuesta','002_agenda','003_acceso','004_asistencia','005_configuracion'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
+  for(const file of ['001_encuesta','002_agenda','003_acceso','004_asistencia','005_configuracion','006_preguntas'])await db.exec(readFileSync('supabase/covadonga/'+file+'.sql','utf8'));
   const server=await startServer(0,{env:equipo,usageFile:null,covadongaQuery:async(_,statement)=>{
     sql.push(statement);
     if(pausa&&statement.includes(pausa.texto))await pausa.espera;
@@ -293,6 +293,55 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await accion('prestaciones','Eliminar Test de marcha');
   await listo('Se eliminó «Test de marcha».');
   assert.equal(await resumenCfg(),'45 prestaciones · 21 consultas · 9 procedimientos · 15 exámenes · 44 sin valor');
+  // Preguntas de la encuesta: la encuesta completa en orden; las adicionales se crean, ordenan, editan y eliminan.
+  await page.click('#tab-preguntas');
+  const pq='#cfg-preguntas', resumenPreguntas=()=>page.$eval(pq+' [data-resumen]',e=>e.textContent);
+  const titulosPreguntas=sel=>page.$$eval(pq+' '+sel+' .pregunta-titulo strong',e=>e.map(x=>x.textContent));
+  assert.equal(await resumenPreguntas(),'7 preguntas · 0 adicionales');
+  assert.deepEqual(await titulosPreguntas('li.pregunta'),['Estado final','Edad en años','Especialidad','Profesional','Prestación y valor','¿Se recuperó el cupo?','Motivo principal']);
+  assert.match(await page.$eval(pq+' [data-lista]',e=>e.textContent),/Aún no hay preguntas adicionales/);
+  // Sí o no, opcional y en todas las encuestas: sin editor de opciones.
+  await page.type(pq+' [name=nombre]','¿Se envió recordatorio?');
+  await page.select(pq+' [name=tipo]','si_no');
+  assert.equal(await page.$eval(pq+' [data-opciones]',e=>e.hidden),true);
+  await page.click(pq+' [data-guardar]');
+  await listo('«¿Se envió recordatorio?» quedó agregada a la encuesta.');
+  // Selección única: opciones que se agregan, se quitan y se reordenan; con dos opciones no se quita más.
+  await page.type(pq+' [name=nombre]','Medio de contacto');
+  await page.select(pq+' [name=aplica]','inasistencia');
+  assert.equal((await page.$$(pq+' li.opcion')).length,2);
+  await page.type(pq+' [aria-label="Opción 1"]','Llamada');
+  await page.type(pq+' [aria-label="Opción 2"]','Correo');
+  await page.click(pq+' [data-agregar-opcion]');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Opción 3');
+  await page.keyboard.type('WhatsApp');
+  await page.click(pq+' [aria-label="Quitar opción 2"]');
+  await page.click(pq+' [aria-label="Subir opción 2"]');
+  assert.deepEqual(await page.$$eval(pq+' [name=op-nombre]',e=>e.map(x=>x.value)),['WhatsApp','Llamada']);
+  assert.deepEqual(await page.$$eval(pq+' [data-op=quitar]',e=>e.map(x=>x.disabled)),[true,true]);
+  await page.click(pq+' [data-guardar]');
+  await listo('«Medio de contacto» quedó agregada a la encuesta.');
+  assert.equal(await resumenPreguntas(),'9 preguntas · 2 adicionales');
+  await accion('preguntas','Subir Medio de contacto');
+  await listo('Orden de la encuesta actualizado.');
+  assert.deepEqual(await titulosPreguntas('li.adicional'),['Medio de contacto','¿Se envió recordatorio?']);
+  // Motivo base: tipo y destino fijos; las opciones protegidas no se quitan; una opción nueva lleva su acción sugerida.
+  await accion('preguntas','Editar Motivo principal');
+  assert.equal(await page.$eval(pq+' [data-titulo]',e=>e.textContent),'Editar pregunta');
+  assert.deepEqual(await page.$$eval(pq+' [name=tipo],'+pq+' [name=aplica],'+pq+' [name=activo]',e=>e.map(x=>x.disabled)),[true,true,true]);
+  assert.deepEqual(await page.$$eval(pq+' li.opcion',li=>li.filter(x=>x.querySelector('.etiqueta.base')).map(x=>[x.dataset.codigo,!!x.querySelector('[data-op=quitar]')])),
+    [['contacto',false],['no_contesta',false],['confirmo',false],['otro',false],['rechaza',false]]);
+  await page.click(pq+' [data-agregar-opcion]');
+  await page.keyboard.type('Clima');
+  await page.type(pq+' [aria-label="Acción sugerida de la opción 11"]','Reagenda con anticipación los días de lluvia.');
+  await page.click(pq+' [data-guardar]');
+  await listo('«Motivo principal» quedó actualizada.');
+  assert.match(await page.$eval(pq+' [data-lista]',e=>e.textContent),/Clima/);
+  await shot('preguntas');
+  // Sin respuestas se elimina; queda la pregunta que se responderá en la tarjeta.
+  await accion('preguntas','Eliminar Medio de contacto');
+  await listo('Se eliminó «Medio de contacto».');
+  assert.equal(await resumenPreguntas(),'8 preguntas · 1 adicional');
   // Encuestas registradas del mes: día, hora y nombre, sin RUT ni teléfono.
   await page.click('#tab-registros');
   await page.waitForFunction(()=>document.querySelectorAll('#cfg-registros tbody tr').length===3);
@@ -311,12 +360,25 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   // El profesional se elige entre los de la especialidad de la cita.
   assert.deepEqual(await page.$$eval('[name=profesional] option',o=>o.map(x=>x.value)),['','Dra. Ana Ejemplo']);
   await page.select('[name=profesional]','Dra. Ana Ejemplo');
+  // La pregunta adicional aparece en la tarjeta como paso 2 cuando asistió, después de la prestación.
+  assert.deepEqual(await page.$$eval('#encuesta fieldset.adicional legend',e=>e.map(x=>x.textContent)),['¿Se envió recordatorio? (opcional)']);
+  assert.equal(await page.$eval('#paso-adicionales',e=>e.textContent),'2');
+  await page.click('#encuesta fieldset.adicional [value=si]');
   await shot('editar-encuesta');
   await page.click('#guardar');
   await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('Cambios guardados'));
   await page.waitForSelector('#registro > #encuesta:not(.en-tarjeta)');
   const llegada=()=>page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Llegada De Prueba')).querySelector('.cuerpo').textContent);
-  assert.match(await llegada(),/Estado final: Asistió · Profesional: Dra\. Ana Ejemplo · Prestación: Control general \(\$18\.000\)/);
+  assert.match(await llegada(),/Estado final: Asistió · Profesional: Dra\. Ana Ejemplo · Prestación: Control general \(\$18\.000\) · Se envió recordatorio: Sí/);
+  // Consolidado: la respuesta se cruza con las faltas del mes.
+  await page.click('nav [data-go=consolidado]');
+  await page.waitForFunction(()=>document.querySelector('#respuestas-mes').textContent.includes('Se envió recordatorio'));
+  assert.match(await page.$eval('#respuestas-mes',e=>e.textContent),/¿Se envió recordatorio\?1 respuesta · En todas las encuestas.*Sí\s*10\s*0,0 %/);
+  assert.equal(await page.$eval('#respuestas-mes .barra .resto',e=>e.style.width),'100%');
+  await page.$eval('#respuestas-mes',e=>e.scrollIntoView());
+  await page.screenshot({path:'test-results/covadonga-consolidado-preguntas.png'});
+  await page.click('nav [data-go=agenda]');
+  await page.waitForSelector('#guardar:enabled');
   // Eliminar desde la tarjeta: la cita vuelve a quedar sin encuesta.
   await page.$$eval('.paciente',c=>c.find(x=>x.textContent.includes('Llegada De Prueba')).querySelector('.peligro').click());
   await page.waitForFunction(()=>document.querySelector('#mensaje').textContent.includes('Encuesta eliminada'));
@@ -327,6 +389,13 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,v);
     if(v==='consolidado')await shot('movil');
   }
+  await page.click('#tab-preguntas');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,'preguntas');
+  await shot('movil-preguntas');
+  await page.click('#tab-prestaciones');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375,'prestaciones');
+  await page.$eval('#cfg-prestaciones [data-filtro=q]',e=>{e.value='';e.dispatchEvent(new Event('input'));});
+  assert.equal(await page.$eval('#cfg-prestaciones tbody td',e=>getComputedStyle(e,'::before').content),'"Prestación"');
   await page.click('nav [data-go=agenda]');
   await page.$eval('#nuevo [name=hora]',e=>e.value='12:10');
   await page.type('#nuevo [name=nombre]','Ejemplo Movil');
@@ -347,6 +416,20 @@ test('Recepción revisa capturas y texto localmente, conserva contactos elegidos
   await page.click('#demo');
   assert.equal(await page.$eval('#estado',e=>e.textContent),'Prueba local');
   assert.equal(await page.$eval('#salir',e=>e.hidden),false);
+  // Modo de prueba: Pareto con línea acumulada y preguntas adicionales de ejemplo en el consolidado.
+  await page.setViewport({width:1390,height:1000});
+  await page.click('nav [data-go=indicadores]');
+  await page.waitForSelector('#pareto .grafico-pareto polyline.acumulado');
+  assert.ok((await page.$$('#pareto .columna')).length>=5);
+  await page.$eval('#pareto .mes',e=>e.focus());
+  assert.match(await page.$eval('#pareto .tooltip:not([hidden])',e=>e.textContent),/%/);
+  await shot('demo-indicadores');
+  await page.click('nav [data-go=consolidado]');
+  await page.waitForSelector('#respuestas-mes .respuesta .barra');
+  assert.equal((await page.$$('#respuestas-mes .respuesta')).length,3);
+  assert.equal((await page.$$('#respuestas-mes .metrics.mini > div')).length,3);
+  await page.$eval('#respuestas-mes',e=>e.scrollIntoView());
+  await page.screenshot({path:'test-results/covadonga-demo-preguntas.png'});
   // App publicada (respuestas simuladas): pide la clave, avisa si es incorrecta, entra y cierra sesión.
   const publicada=await browser.newPage();
   publicada.setDefaultTimeout(12000);

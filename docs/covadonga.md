@@ -86,7 +86,7 @@ registra únicamente en la encuesta.
 
 ## Configuración
 
-Cuatro secciones, con flechas del teclado para pasar entre ellas:
+Cinco secciones, con flechas del teclado para pasar entre ellas:
 
 - **Prestaciones**: nombre, categoría (**consulta**, **procedimiento** o
   **examen**), especialidad y valor en pesos. Sin especialidad, la prestación se
@@ -99,6 +99,21 @@ Cuatro secciones, con flechas del teclado para pasar entre ellas:
   con profesionales o prestaciones no se elimina: desactívala o reasígnalos antes.
 - **Profesionales**: nombre y especialidad. Se eligen en la agenda del día y en
   la encuesta. No se cargan profesionales base.
+- **Preguntas de la encuesta**: la encuesta completa en el orden en que aparece
+  en la tarjeta. **Estado final** y **¿Se recuperó el cupo?** son fijas porque
+  definen las tasas; especialidad, profesional y prestación vienen de sus
+  catálogos. **Edad** y **Motivo** son preguntas base: se cambia su texto y sus
+  opciones (en el motivo, también la descripción para recepción y la acción
+  sugerida del consolidado), pero no su tipo, cuándo se pregunta ni su estado.
+  Las opciones que usan los cálculos (contacto, no contesta, confirmó, otro,
+  no quiso responder y «Sin dato») se pueden renombrar, pero no quitar.
+  Las **preguntas adicionales** se crean, editan, ordenan (Subir y Bajar),
+  desactivan y eliminan. Cada una tiene tipo (**selección única**, **sí o no**,
+  **texto breve** o **número**), cuándo se pregunta (**en todas las encuestas**,
+  **si no asistió o anuló** o **solo si asistió**), ayuda opcional y si es
+  obligatoria. Una pregunta con respuestas no se elimina ni cambia de tipo, y
+  una opción ya respondida no se quita: desactívalas, y las encuestas anteriores
+  las conservan. El texto breve acepta solo letras, sin números ni datos personales.
 - **Encuestas registradas**: las encuestas del mes con día, hora y nombre del
   paciente (sin RUT ni teléfono), estado final, especialidad, profesional,
   prestación y valor. **Abrir en agenda** lleva a la tarjeta de la cita con la
@@ -114,8 +129,11 @@ configurada con ese nombre.
 
 ## Lectura del panel
 
-El Pareto cuenta un motivo por encuesta y ordena por frecuencia. La línea muestra
-el porcentaje acumulado. El interruptor incluye o excluye rechazos y llamadas sin
+El Pareto cuenta un motivo por encuesta y ordena por frecuencia. Usa un solo eje
+de 0 a 100 %: las barras muestran la frecuencia, la línea el porcentaje
+acumulado y la línea punteada la referencia de 80 %. Al pasar el cursor o con
+Tab se ve el detalle, y la tabla repite los datos. Los motivos se nombran con
+las opciones vigentes de Configuración. El interruptor incluye o excluye rechazos y llamadas sin
 respuesta. Una característica verificable de la agenda no demuestra por sí sola
 por qué faltó una persona. Las tablas por edad y especialidad cuentan eventos
 de la muestra. El CSV omite nombres, códigos y texto libre.
@@ -152,11 +170,20 @@ consultar Supabase.
   atendido y valor perdido por prestación, ordenada por valor perdido.
 - **Por categoría** y **Por profesional**: los mismos totales agrupados.
   **Lectura para decidir** indica qué categoría concentra el valor perdido.
+- **Preguntas adicionales**: por cada opción, encuestas, faltas (NSP y
+  anulaciones con menos de 24 h o después del inicio) y porcentaje de faltas,
+  con una barra que separa las faltas del resto. Las preguntas de número
+  muestran el promedio general, en las faltas y en las asistencias. El texto
+  breve solo se cuenta: se lee en la tarjeta de cada paciente y no sale del
+  servidor en el panel ni en el CSV.
 
 Cada indicador muestra la variación frente al mes anterior con flecha (▲ ▼) y
 texto, en verde si mejora y en rojo si empeora. **Lectura para decidir** resume
 los hallazgos del mes en frases. El gráfico muestra la tasa combinada por mes
-con la meta como línea punteada; el mes elegido va en color más intenso. Al
+con la meta como línea punteada; el mes elegido va en color más intenso.
+Los colores de los gráficos (verde azulado `#008c7e` y naranja `#d9622f`)
+están validados para daltonismo y contraste, y el texto nunca usa el color de
+la serie. Al
 pasar el cursor o con Tab se ve el detalle, y la tabla **Evolución mensual**
 repite los datos y permite elegir otro mes. Si la agenda del mes tiene menos
 citas que encuestas, las tasas se muestran con guion y se pide cargarla completa.
@@ -184,9 +211,13 @@ catálogo. `npm run db:migrate` comprueba el nombre y la referencia de destino.
 Instala el esquema de encuestas 001 si está libre y agrega, si faltan, la
 agenda 002, el usuario limitado 003, la asistencia con prestación y valor 004 y
 la configuración 005 (especialidades, profesionales y prestaciones base, y
-profesional y categoría en la encuesta). La 004 y la 005 son compatibles con la
-versión anterior de la app: sus columnas son opcionales y el panel solo agrega
-campos. Aplícalas antes de publicar la versión que las usa. Verifica cada paso y conserva esquemas incompatibles para revisión.
+profesional y categoría en la encuesta) y las preguntas 006 (preguntas de la
+encuesta con edad y motivo base, y respuestas adicionales en la encuesta).
+La 004, la 005 y la 006 son compatibles con la versión anterior de la app: sus
+columnas son opcionales y el panel solo agrega campos. Aplícalas antes de
+publicar la versión que las usa: la 006 debe ir antes, porque la app nueva lee
+la tabla de preguntas. Con la 005 aplicada y sin la 006, `npm run db:check`
+informa «preguntas pendiente». Verifica cada paso y conserva esquemas incompatibles para revisión.
 Los scripts están separados del historial del aula. Iniciar la app no migra la base.
 
 El `.env` ignorado contiene `APPGRD_DB_PROJECT=appcmst`, `APPGRD_DB_PREFIX=appgrd_`,
@@ -207,7 +238,7 @@ En Vercel la app no usa la CLI. Se conecta al pooler de Supabase con un usuario
 limitado, `appgrd_covadonga_app` (migración 003). Ese usuario lee y agrega
 filas en las tablas de Covadonga, no borra ni modifica citas de la agenda y no
 ve otras tablas del proyecto. Desde la migración 005 también corrige y elimina
-encuestas y administra Configuración. Además se pide la **clave de recepción**. La sesión
+encuestas y administra Configuración, y desde la 006, las preguntas de la encuesta. Además se pide la **clave de recepción**. La sesión
 dura 8 horas en una cookie firmada, protegida y limitada a la API de Covadonga.
 Cambiar la clave cierra todas las sesiones. Diez intentos fallidos en cinco
 minutos bloquean el ingreso por un rato.
@@ -280,7 +311,12 @@ del panel), la migración 005 (prestaciones base iguales a las del modo de prueb
 nombres únicos, especialidad existente y en uso, permisos del usuario limitado),
 las rutas de Configuración y de encuestas registradas (lista sin RUT ni teléfono,
 corrección con categoría recalculada, eliminación por cita o índice), y rechazo de
-filas con índices alterados o contenido cifrado intercambiado.
+filas con índices alterados o contenido cifrado intercambiado. La migración 006
+se verifica con preguntas base iguales a las del modo de prueba, restricciones
+que rechazan preguntas mal formadas, opciones protegidas, nombres únicos,
+respuestas validadas por tipo y por estado final, el resumen del panel sin el
+texto breve, el orden, la eliminación bloqueada con respuestas y el guardado que
+falla si otra persona cambió la pregunta mientras tanto.
 
 En Edge se comprueba que la página se conecta sola, sin clave, y que pegar una
 tabla HTML no guarda nada hasta confirmar. Se procesa una imagen sintética reducida de tres filas con
@@ -299,4 +335,13 @@ ancho móvil de 375 píxeles con la tarjeta desplegada. En Configuración edita 
 valor de una prestación base, crea una especialidad (y rechaza el duplicado), un
 profesional y una prestación, impide eliminar una especialidad en uso, elimina
 la prestación, lista las encuestas del mes, abre una en la agenda para
-corregirla con profesional y luego la elimina desde la tarjeta. Las pruebas usan datos ficticios y base en memoria.
+corregirla con profesional y luego la elimina desde la tarjeta. En Preguntas de la
+encuesta crea una pregunta de sí o no y otra de selección (agrega, quita y
+ordena opciones), las reordena, agrega una opción al motivo base sin poder
+quitar las protegidas y elimina una sin respuestas. La pregunta aparece en la
+tarjeta, se responde y su resultado se ve en el consolidado. En el modo de
+prueba revisa el Pareto con línea acumulada y las preguntas adicionales de
+ejemplo, y a 375 píxeles las preguntas y las tablas apiladas de Configuración.
+Las pruebas usan datos ficticios y base en memoria. Las pruebas de interfaz se
+ejecutan desde `D:\` en mayúscula: con la ruta en minúscula el servidor local
+rechaza los archivos estáticos.

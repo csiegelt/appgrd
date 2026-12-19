@@ -100,7 +100,7 @@
             <label>Estado final<select name="tipo" required></select></label>
             <p class="sub" id="criterio"></p>
             <div class="pair">
-              <label>Edad en años<select name="edad" required></select></label>
+              <label><span data-pregunta="edad">Edad en años</span><select name="edad" required></select></label>
               <label>Especialidad<select name="especialidad" required></select></label>
             </div>
             <label>Profesional<select name="profesional"></select></label>
@@ -117,10 +117,14 @@
             <p>Verifica en la agenda si otra persona fue atendida en ese horario.</p>
             <div id="recuperacion" class="chips"></div>
           </fieldset>
+          <fieldset class="card" id="bloque-adicionales" hidden><legend class="sr">Preguntas adicionales</legend>
+            <h2><span class="step" id="paso-adicionales">4</span>Preguntas adicionales</h2>
+            <div id="adicionales"></div>
+          </fieldset>
         </div>
         <fieldset class="card reasons" id="bloque-motivo"><legend class="sr">Motivo principal</legend>
-          <h2><span class="step">3</span>Motivo principal</h2>
-          <p>Elige una opción según la llamada o la revisión de la agenda.</p>
+          <h2><span class="step">3</span><span data-pregunta="motivo">Motivo principal</span></h2>
+          <p data-ayuda="motivo">Elige una opción según la llamada o la revisión de la agenda.</p>
           <div id="motivos"></div>
           <label id="detalle" hidden>Otro motivo, sin datos personales<input name="otro" maxlength="80" placeholder="Ej. Dificultad de transporte"></label>
         </fieldset>
@@ -169,6 +173,11 @@
       <div class="card"><h2>Por profesional</h2><p>Solo encuestas con profesional registrado.</p><div id="profesionales-mes"></div></div>
     </div>
     <div class="card">
+      <h2>Preguntas adicionales</h2>
+      <p>Respuestas del mes a las preguntas creadas en Configuración. En cada opción, la barra separa las faltas del resto de las encuestas.</p>
+      <div id="respuestas-mes"></div>
+    </div>
+    <div class="card">
       <h2>Evolución mensual</h2>
       <div id="evolucion"></div>
       <div class="calculations">
@@ -186,6 +195,7 @@
       <button role="tab" id="tab-prestaciones" aria-controls="cfg-prestaciones" aria-selected="true" data-tab="prestaciones">Prestaciones</button>
       <button role="tab" id="tab-especialidades" aria-controls="cfg-especialidades" aria-selected="false" tabindex="-1" data-tab="especialidades">Especialidades</button>
       <button role="tab" id="tab-profesionales" aria-controls="cfg-profesionales" aria-selected="false" tabindex="-1" data-tab="profesionales">Profesionales</button>
+      <button role="tab" id="tab-preguntas" aria-controls="cfg-preguntas" aria-selected="false" tabindex="-1" data-tab="preguntas">Preguntas de la encuesta</button>
       <button role="tab" id="tab-registros" aria-controls="cfg-registros" aria-selected="false" tabindex="-1" data-tab="registros">Encuestas registradas</button>
     </div>
     <div class="cfg" role="tabpanel" id="cfg-prestaciones" aria-labelledby="tab-prestaciones">
@@ -245,6 +255,34 @@
           <label>Especialidad<select data-filtro="especialidad_id"></select></label>
         </div>
         <div data-lista></div>
+      </div>
+    </div>
+    <div class="cfg" role="tabpanel" id="cfg-preguntas" aria-labelledby="tab-preguntas" hidden>
+      <form class="card cfg-form" autocomplete="off">
+        <h2><span class="step">+</span><span data-titulo>Nueva pregunta</span></h2>
+        <p data-explica></p>
+        <div class="cfg-campos">
+          <label>Pregunta<input name="nombre" maxlength="120" required spellcheck="false" placeholder="Ej. ¿Se envió recordatorio?"></label>
+          <label>Ayuda para recepción<input name="ayuda" maxlength="200" spellcheck="false" placeholder="Opcional"></label>
+          <div class="pair">
+            <label>Tipo de respuesta<select name="tipo" required></select></label>
+            <label>Se pregunta<select name="aplica" required></select></label>
+          </div>
+          <fieldset class="opciones-editor" data-opciones>
+            <legend>Opciones</legend>
+            <p class="sub" data-opciones-ayuda></p>
+            <ol data-lista-opciones></ol>
+            <button type="button" class="outline" data-agregar-opcion>+ Agregar opción</button>
+          </fieldset>
+          <label class="check"><input type="checkbox" name="obligatoria">Obligatoria: la encuesta no se guarda sin esta respuesta</label>
+          <label class="check"><input type="checkbox" name="activo" checked>Activa: aparece en la encuesta</label>
+        </div>
+        <div class="actions"><button type="reset" class="plain">Limpiar</button><button data-guardar>Agregar pregunta</button></div>
+      </form>
+      <div class="card">
+        <div class="row"><h2>La encuesta, en orden</h2><p class="sub" data-resumen></p></div>
+        <p>Así aparece en la tarjeta del paciente. Las preguntas fijas definen las tasas; en edad y motivo puedes editar las opciones.</p>
+        <ol class="preguntas" data-lista></ol>
       </div>
     </div>
     <div role="tabpanel" id="cfg-registros" aria-labelledby="tab-registros" hidden>

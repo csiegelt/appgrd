@@ -58,8 +58,47 @@ export const motivos = {
   otro: ['Otro motivo', 'Escribe una categoría breve y anónima.'],
   rechaza: ['No quiso responder', 'Se logró contacto y declinó la encuesta.']
 };
+// Acción sugerida por motivo principal, para la lectura del consolidado.
+export const acciones = {
+  contacto: 'Actualiza el teléfono en la ficha al agendar.',
+  no_contesta: 'Prueba otro horario de llamada o un mensaje el día anterior.',
+  fonasa: 'Verifica el convenio del profesional al agendar.',
+  duplicada: 'Revisa horas duplicadas antes de confirmar.',
+  anticipacion: 'Agrega un recordatorio cuando la reserva supera 14 días.',
+  reincidente: 'Confirma dos veces a pacientes con faltas previas.',
+  agenda: 'Reduce los cambios y bloqueos de agenda del centro.',
+  confirmo: 'Refuerza el recordatorio el mismo día de la cita.',
+  otro: 'Revisa las categorías escritas en «Otro motivo».'
+};
 export const recuperaciones = { pendiente: 'Sin verificar', si: 'Sí, se ocupó', no: 'No se ocupó' };
 export const sinRespuesta = ['no_contesta', 'rechaza'];
+// Preguntas de la encuesta (Configuración). Las preguntas base, edad y motivo, alimentan los indicadores:
+// se editan su texto y sus opciones, pero las opciones protegidas no se quitan. Las adicionales se crean,
+// editan, ordenan, desactivan o eliminan sin tocar los cálculos de tasas.
+export const tiposPregunta = { seleccion:'Selección única', si_no:'Sí o no', texto:'Texto breve', numero:'Número' };
+export const aplicaPregunta = { todas:'En todas las encuestas', inasistencia:'Si no asistió o anuló', asistio:'Solo si asistió' };
+const opcion = (codigo, nombre, ayuda = null, accion = null) => ({ codigo, nombre, ayuda, accion, activo:true });
+export const opcionesSiNo = [opcion('si', 'Sí'), opcion('no', 'No')];
+// Opciones con reglas propias en los cálculos (sin contacto, sin respuesta, solo NSP, detalle escrito) y la edad por omisión.
+export const protegidas = { motivo:['contacto', 'no_contesta', 'confirmo', 'otro', 'rechaza'], edad:['Sin dato'] };
+export const preguntasBase = [
+  { clave:'edad', nombre:'Edad en años', ayuda:null, tipo:'seleccion', aplica:'todas', obligatoria:true, orden:1, activo:true,
+    opciones:edades.map(e => opcion(e, e)) },
+  { clave:'motivo', nombre:'Motivo principal', ayuda:'Elige una opción según la llamada o la revisión de la agenda.', tipo:'seleccion',
+    aplica:'inasistencia', obligatoria:true, orden:2, activo:true,
+    opciones:Object.entries(motivos).map(([k, [nombre, ayuda]]) => opcion(k, nombre, ayuda, acciones[k] ?? null)) }
+];
+// Configuración vigente de la encuesta. Sin preguntas guardadas (antes de conectar) rige la base.
+export function configEncuesta(preguntas) {
+  const lista = Array.isArray(preguntas) ? preguntas : [];
+  const base = k => lista.find(p => p.clave === k) || { id:0, ...preguntasBase.find(p => p.clave === k) };
+  const edad = base('edad'), motivo = base('motivo');
+  const adicionales = lista.filter(p => !p.clave).sort((a, b) => a.orden - b.orden || a.id - b.id);
+  const nombre = p => c => p.opciones.find(o => o.codigo === c)?.nombre ?? c;
+  return { edad, motivo, adicionales, nombreEdad:nombre(edad), nombreMotivo:nombre(motivo) };
+}
+// Una pregunta se hace en todas las encuestas, solo si asistió o solo si no asistió o anuló.
+export const seAplica = (p, tipo) => p.aplica === 'todas' || (p.aplica === 'asistio') === (tipo === 'asistio');
 export const mesValido = v => typeof v === 'string' && /^20\d\d-(0[1-9]|1[0-2])$/.test(v);
 const codigo = (map, k) => typeof k === 'string' && Object.hasOwn(map, k);
 const texto = s => typeof s === 'string' ? s.trim().replace(/\s+/g, ' ') : '';
@@ -70,11 +109,45 @@ export function valorPesos(v) {
   return bruto === '' ? null : Number(bruto);
 }
 
-export function encuesta(d) {
+// Respuestas adicionales: { id de la pregunta: código de opción, texto breve o número }.
+const textoRespuesta = /^[\p{L}][\p{L} ,.'()-]{1,79}$/u;
+function respuesta(p, v) {
+  if (p.tipo === 'numero') {
+    const n = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim().replace(/\./g, '') : '';
+    if (!/^\d{1,5}$/.test(n)) throw Error(`Responde «${p.nombre}» con un número entero de 0 a 99.999.`);
+    return Number(n);
+  }
+  if (p.tipo === 'texto') {
+    const t = texto(v);
+    if (typeof v !== 'string' || !textoRespuesta.test(t)) throw Error(`Responde «${p.nombre}» con 2 a 80 letras, sin números ni datos personales.`);
+    return t;
+  }
+  if (typeof v !== 'string' || !p.opciones.some(o => o.codigo === v)) throw Error(`Elige una opción válida en «${p.nombre}».`);
+  return v;
+}
+function respuestas(r, tipo, cfg) {
+  if (r == null) r = {};
+  if (typeof r !== 'object' || Array.isArray(r)) throw Error('Las respuestas adicionales no son válidas.');
+  const out = {};
+  for (const [k, v] of Object.entries(r)) {
+    const p = cfg.adicionales.find(p => String(p.id) === k);
+    if (!p) throw Error('Una pregunta de la encuesta ya no existe. Actualiza la página.');
+    if (v === null || v === '' || !seAplica(p, tipo)) continue;
+    out[k] = respuesta(p, v);
+  }
+  const falta = cfg.adicionales.find(p => p.activo && p.obligatoria && seAplica(p, tipo) && !Object.hasOwn(out, String(p.id)));
+  if (falta) throw Error(`Responde «${falta.nombre}».`);
+  return out;
+}
+const esOpcion = (p, c) => typeof c === 'string' && p.opciones.some(o => o.codigo === c);
+
+// preguntas: las de Configuración. Se aceptan opciones inactivas, que conservan las encuestas anteriores.
+export function encuesta(d, preguntas) {
+  const cfg = configEncuesta(preguntas);
   const { mes, tipo, edad, especialidad } = d;
   const cita = texto(d.cita).toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(cita)) throw Error('Revisa el código de la cita. Usa letras, números, guion o guion bajo.');
-  if (!mesValido(mes) || !codigo(eventos, tipo) || !edades.includes(edad) || typeof especialidad !== 'string' || !nombreEspecialidad.test(especialidad))
+  if (!mesValido(mes) || !codigo(eventos, tipo) || !esOpcion(cfg.edad, edad) || typeof especialidad !== 'string' || !nombreEspecialidad.test(especialidad))
     throw Error('Completa el mes, el evento, el tramo de edad y la especialidad.');
   if (d.profesional != null && typeof d.profesional !== 'string') throw Error('Elige el profesional de la lista.');
   const profesional = texto(d.profesional) || null;
@@ -87,25 +160,57 @@ export function encuesta(d) {
   const valor = valorPesos(d.valor);
   if (valor !== null && !prestacion) throw Error('Indica la prestación a la que corresponde el valor.');
   // Si asistió no hay motivo ni cupo que recuperar.
-  if (tipo === 'asistio') return { cita, mes, tipo, edad, especialidad, motivo:null, otro:null, recuperacion:null, prestacion, valor, profesional };
+  const adicionales = respuestas(d.respuestas, tipo, cfg);
+  if (tipo === 'asistio') return { cita, mes, tipo, edad, especialidad, motivo:null, otro:null, recuperacion:null, prestacion, valor, profesional, respuestas:adicionales };
   const { motivo, recuperacion } = d;
-  if (!codigo(motivos, motivo) || (motivo === 'confirmo' && tipo !== 'nsp')) throw Error('Selecciona un motivo válido para el evento.');
+  if (!esOpcion(cfg.motivo, motivo) || (motivo === 'confirmo' && tipo !== 'nsp')) throw Error('Selecciona un motivo válido para el evento.');
   if (!codigo(recuperaciones, recuperacion)) throw Error('Indica si se verificó la recuperación del cupo.');
   const otro = motivo === 'otro' ? texto(d.otro) : null;
   if (motivo === 'otro' && (!/^[\p{L}][\p{L} ,'-]{2,79}$/u.test(otro) || typeof d.otro !== 'string'))
     throw Error('Escribe una categoría de 3 a 80 caracteres sin números, datos clínicos ni identificadores.');
-  return { cita, mes, tipo, edad, especialidad, motivo, otro, recuperacion, prestacion, valor, profesional };
+  return { cita, mes, tipo, edad, especialidad, motivo, otro, recuperacion, prestacion, valor, profesional, respuestas:adicionales };
 }
 
 // Registros de Configuración. Se valida igual en el navegador, en el modo de prueba y en el servidor.
-export const tablasCatalogo = { especialidades: 'especialidad', profesionales: 'profesional', prestaciones: 'prestación' };
+export const tablasCatalogo = { especialidades: 'especialidad', profesionales: 'profesional', prestaciones: 'prestación', preguntas: 'pregunta' };
 export function idCatalogo(v) {
   const id = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : NaN;
   if (!Number.isSafeInteger(id) || id < 1) throw Error('El registro no es válido. Actualiza la configuración.');
   return id;
 }
+const nombrePregunta = /^[\p{L}¿¡][\p{L}\p{N} ¿?¡!.,;:'"()«»/%+–-]{2,119}$/u;
+const nombreOpcion = /^[\p{L}\p{N}][\p{L}\p{N} .,;:'()/%+–-]{0,59}$/u;
+const codigoOpcion = /^[\p{L}\p{N} _.–-]{1,24}$/u;
+function nota(v, largo = 160) {
+  if (v != null && typeof v !== 'string') throw Error('Revisa los textos de ayuda.');
+  const t = texto(v);
+  if (t.length > largo || /[<>@\p{Cc}]/u.test(t)) throw Error(`Escribe las ayudas y descripciones con hasta ${largo} caracteres, sin datos personales.`);
+  return t || null;
+}
+function itemPregunta(d) {
+  const id = d.id == null || d.id === '' ? null : idCatalogo(d.id);
+  const nombre = texto(d.nombre);
+  if (!nombrePregunta.test(nombre)) throw Error('Escribe la pregunta con 3 a 120 caracteres.');
+  if (!codigo(tiposPregunta, d.tipo)) throw Error('Elige el tipo de respuesta.');
+  if (!codigo(aplicaPregunta, d.aplica)) throw Error('Indica en qué encuestas se hace la pregunta.');
+  let opciones = [];
+  if (d.tipo === 'seleccion') {
+    if (!Array.isArray(d.opciones) || d.opciones.length < 2 || d.opciones.length > 30) throw Error('Agrega entre 2 y 30 opciones.');
+    opciones = d.opciones.map(o => {
+      if (!o || typeof o !== 'object') throw Error('Revisa las opciones.');
+      const nombre = texto(o.nombre);
+      if (!nombreOpcion.test(nombre)) throw Error('Escribe cada opción con 1 a 60 caracteres.');
+      return { codigo:typeof o.codigo === 'string' && codigoOpcion.test(o.codigo) ? o.codigo : null, nombre,
+        ayuda:nota(o.ayuda), accion:nota(o.accion), activo:o.activo !== false };
+    });
+    if (new Set(opciones.map(o => o.nombre.toLowerCase())).size !== opciones.length) throw Error('Hay opciones repetidas.');
+    if (!opciones.some(o => o.activo)) throw Error('Deja al menos una opción activa.');
+  } else if (d.tipo === 'si_no') opciones = opcionesSiNo.map(o => ({ ...o }));
+  return { id, nombre, ayuda:nota(d.ayuda, 200), tipo:d.tipo, aplica:d.aplica, obligatoria:d.obligatoria === true, opciones, activo:d.activo !== false };
+}
 export function itemCatalogo(tabla, d = {}) {
   if (!codigo(tablasCatalogo, tabla)) throw Error('Sección de configuración no válida.');
+  if (tabla === 'preguntas') return itemPregunta(d);
   const id = d.id == null || d.id === '' ? null : idCatalogo(d.id);
   const nombre = texto(d.nombre), activo = d.activo !== false;
   if (tabla === 'especialidades') {
@@ -126,13 +231,66 @@ export const mensajesCatalogo = {
   duplicado: 'Ya existe un registro con ese nombre.',
   referencia: 'La especialidad elegida ya no existe. Actualiza la configuración.',
   no_existe: 'El registro ya no existe. Actualiza la configuración.',
-  en_uso: 'La especialidad tiene profesionales o prestaciones asociadas: desactívala o reasígnalos antes de eliminarla.'
+  en_uso: 'La especialidad tiene profesionales o prestaciones asociadas: desactívala o reasígnalos antes de eliminarla.',
+  protegida: 'Esa opción alimenta los indicadores: puedes renombrarla o desactivarla, pero no quitarla. «Sin dato» siempre queda activa.',
+  opcion_en_uso: 'Una opción que quitaste tiene encuestas registradas: desactívala en vez de quitarla.',
+  tipo_en_uso: 'La pregunta ya tiene respuestas: no se puede cambiar su tipo. Crea una pregunta nueva.',
+  base: 'Las preguntas base no se eliminan: edita su texto y sus opciones.',
+  con_respuestas: 'La pregunta tiene respuestas registradas: desactívala para dejar de hacerla.',
+  cambio: 'La pregunta cambió mientras la editabas. Actualiza la configuración y vuelve a intentarlo.'
 };
 const fallo = k => Object.assign(Error(mensajesCatalogo[k]), { status: k === 'no_existe' ? 404 : 409, motivo: k });
+// Pregunta lista para guardar, según la guardada: una pregunta base conserva tipo, destino y obligatoriedad,
+// y sus opciones protegidas; las opciones existentes mantienen su código y las nuevas reciben uno (o1, o2…).
+export function revisarPregunta(preguntas, item) {
+  const previa = item.id === null ? null : preguntas.find(p => p.id === item.id);
+  if (item.id !== null && !previa) throw fallo('no_existe');
+  if (preguntas.some(p => p.id !== item.id && p.nombre.toLowerCase() === item.nombre.toLowerCase())) throw fallo('duplicado');
+  const clave = previa?.clave ?? null, tipo = clave ? previa.tipo : item.tipo, antes = previa?.opciones ?? [];
+  let n = Math.max(0, ...antes.map(o => Number(/^o(\d+)$/.exec(o.codigo)?.[1] ?? 0))) + 1;
+  const vistos = new Set();
+  const opciones = tipo === 'si_no' ? opcionesSiNo.map(o => ({ ...o })) : tipo === 'seleccion' ? item.opciones.map(o => {
+    const codigo = o.codigo && !vistos.has(o.codigo) && antes.some(a => a.codigo === o.codigo) ? o.codigo : 'o' + n++;
+    vistos.add(codigo);
+    return { ...o, codigo };
+  }) : [];
+  if ((protegidas[clave] ?? []).some(c => !opciones.some(o => o.codigo === c)) ||
+    (clave === 'edad' && !opciones.find(o => o.codigo === 'Sin dato').activo)) throw fallo('protegida');
+  return { id:item.id, nombre:item.nombre, ayuda:item.ayuda, tipo, aplica:clave ? previa.aplica : item.aplica,
+    obligatoria:clave ? previa.obligatoria : item.obligatoria, opciones,
+    orden:previa?.orden ?? Math.max(0, ...preguntas.filter(p => !p.clave).map(p => p.orden)) + 1, activo:clave ? true : item.activo };
+}
+export function idsOrden(v) {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 60) throw Error('Orden no válido. Actualiza la configuración.');
+  const ids = v.map(idCatalogo);
+  if (new Set(ids).size !== ids.length) throw Error('Orden no válido. Actualiza la configuración.');
+  return ids;
+}
 // Mismas reglas que la base (nombre único sin distinguir mayúsculas, especialidad existente y en uso)
-// para el modo de prueba, que trabaja en memoria.
-export function editarCatalogo(c, accion, tabla, item) {
+// para el modo de prueba, que trabaja en memoria. usados(p): códigos o respuestas registradas de la pregunta.
+export function editarCatalogo(c, accion, tabla, item, usados = () => new Set()) {
   const lista = c[tabla], igual = (a, b) => a.toLowerCase() === b.toLowerCase();
+  if (tabla === 'preguntas') {
+    if (accion === 'ordenar') {
+      if (!item.ids.every(id => lista.some(p => p.id === id && !p.clave))) throw fallo('no_existe');
+      return { ...c, preguntas:lista.map(p => item.ids.includes(p.id) ? { ...p, orden:item.ids.indexOf(p.id) + 1 } : p) };
+    }
+    const previa = lista.find(p => p.id === item.id);
+    if (accion === 'eliminar') {
+      if (!previa) throw fallo('no_existe');
+      if (previa.clave) throw fallo('base');
+      if (usados(previa).size) throw fallo('con_respuestas');
+      return { ...c, preguntas:lista.filter(p => p.id !== item.id) };
+    }
+    const fila = revisarPregunta(lista, item);
+    if (previa) {
+      const uso = usados(previa);
+      if (uso.size && previa.tipo !== fila.tipo) throw fallo('tipo_en_uso');
+      if ([...uso].some(k => !fila.opciones.some(o => o.codigo === k)) && fila.opciones.length) throw fallo('opcion_en_uso');
+      return { ...c, preguntas:lista.map(p => p.id === item.id ? { ...fila, clave:p.clave } : p) };
+    }
+    return { ...c, preguntas:[...lista, { ...fila, clave:null, id:Math.max(0, ...lista.map(p => p.id)) + 1 }] };
+  }
   if (accion === 'eliminar') {
     if (!lista.some(x => x.id === item.id)) throw fallo('no_existe');
     if (tabla === 'especialidades' && [...c.profesionales, ...c.prestaciones].some(x => x.especialidad_id === item.id)) throw fallo('en_uso');
@@ -144,13 +302,16 @@ export function editarCatalogo(c, accion, tabla, item) {
   if (!lista.some(x => x.id === item.id)) throw fallo('no_existe');
   return { ...c, [tabla]: lista.map(x => x.id === item.id ? { ...item } : x) };
 }
-// Catálogo del modo de prueba: especialidades y prestaciones base, con los valores y profesionales indicados.
-export function catalogoInicial(valores = {}, profesionales = []) {
+// Catálogo del modo de prueba: especialidades, prestaciones y preguntas base, con los valores, profesionales
+// y preguntas adicionales indicados.
+export function catalogoInicial(valores = {}, profesionales = [], adicionales = []) {
   const esp = especialidades.filter(e => e !== 'Sin dato').map((nombre, i) => ({ id: i + 1, nombre, activo: true }));
   const id = n => esp.find(e => e.nombre === n)?.id ?? null;
   return { especialidades: esp,
     profesionales: profesionales.map(([nombre, e], i) => ({ id: i + 1, nombre, especialidad_id: id(e), activo: true })),
-    prestaciones: prestacionesBase.map(([nombre, categoria, e], i) => ({ id: i + 1, nombre, categoria, especialidad_id: id(e), valor: valores[nombre] ?? null, activo: true })) };
+    prestaciones: prestacionesBase.map(([nombre, categoria, e], i) => ({ id: i + 1, nombre, categoria, especialidad_id: id(e), valor: valores[nombre] ?? null, activo: true })),
+    preguntas: [...preguntasBase.map((p, i) => ({ id:i + 1, ...p, opciones:p.opciones.map(o => ({ ...o })) })),
+      ...adicionales.map((p, i) => ({ id:preguntasBase.length + i + 1, clave:null, ayuda:null, obligatoria:false, activo:true, orden:i + 1, ...p }))] };
 }
 
 export function cierre(d) {
@@ -171,26 +332,32 @@ export function tasas(meses) {
   return { atendidas, nsp, anuladas, base, total, nspPct: porcentaje(nsp, base), combinada: porcentaje(nsp + anuladas, total) };
 }
 
-export function analizar(rows, f = {}) {
+export function analizar(rows, f = {}, cfg = configEncuesta()) {
   const lista = rows.filter(r => (!f.mes || r.mes === f.mes) &&
     (f.tipo ? r.tipo === f.tipo && r.tipo !== 'asistio' : esFalta(r.tipo)) &&
     (!f.edad || r.edad === f.edad) && (!f.especialidad || r.especialidad === f.especialidad));
   const total = a => a.reduce((n, r) => n + r.n, 0);
   const contar = (k, v) => total(lista.filter(r => r[k] === v));
+  // Edad: en el orden de sus opciones y con su nombre vigente.
+  const ordenEdad = c => { const i = cfg.edad.opciones.findIndex(o => o.codigo === c); return i < 0 ? 999 : i; };
   function distribucion(k) {
     const grupos = new Map();
     for (const r of lista) {
-      const g = grupos.get(r[k]) || { nombre: r[k], nsp: 0, anuladas: 0 };
+      const g = grupos.get(r[k]) || { codigo: r[k], nsp: 0, anuladas: 0 };
       g[r.tipo === 'nsp' ? 'nsp' : 'anuladas'] += r.n;
       grupos.set(r[k], g);
     }
-    return [...grupos.values()].sort((a,b) => k === 'edad' ? edades.indexOf(a.nombre) - edades.indexOf(b.nombre)
-      : (b.nsp + b.anuladas) - (a.nsp + a.anuladas) || a.nombre.localeCompare(b.nombre, 'es'));
+    return [...grupos.values()].sort((a,b) => k === 'edad' ? ordenEdad(a.codigo) - ordenEdad(b.codigo)
+      : (b.nsp + b.anuladas) - (a.nsp + a.anuladas) || a.codigo.localeCompare(b.codigo, 'es'))
+      .map(({ codigo, ...g }) => ({ nombre: k === 'edad' ? cfg.nombreEdad(codigo) : codigo, ...g }));
   }
   const base = lista.filter(r => f.incluirSinRespuesta || !sinRespuesta.includes(r.motivo));
   const n = total(base);
   let acumulado = 0;
-  const pareto = Object.entries(motivos).map(([id,[nombre]]) => ({ id, nombre, cantidad: total(base.filter(r => r.motivo === id)) }))
+  // Motivos configurados (también los inactivos, que conservan encuestas anteriores) y códigos sin configuración.
+  const opciones = [...cfg.motivo.opciones, ...[...new Set(base.map(r => r.motivo))]
+    .filter(c => c && !cfg.motivo.opciones.some(o => o.codigo === c)).map(c => ({ codigo: c, nombre: c, accion: null }))];
+  const pareto = opciones.map(o => ({ id: o.codigo, nombre: o.nombre, accion: o.accion ?? null, cantidad: total(base.filter(r => r.motivo === o.codigo)) }))
     .filter(v => v.cantidad).sort((a,b) => b.cantidad - a.cantidad)
     .map(v => ({ ...v, parte: porcentaje(v.cantidad,n), acumulado: porcentaje(acumulado += v.cantidad,n) }));
   return { total: total(lista), nsp: contar('tipo','nsp'), anuladas: total(lista) - contar('tipo','nsp'),
@@ -222,7 +389,7 @@ export function reincidencia(lista = [], mes = '') {
 // mes. Atendidas (estimadas) = citas sin encuesta, porque el estado final solo existe en la encuesta.
 export const meta = 12;
 const sinContactoReal = ['no_contesta', 'contacto'];
-export function consolidar(encuestas = [], citas = [], eventosPaciente = []) {
+export function consolidar(encuestas = [], citas = [], eventosPaciente = [], cfg = configEncuesta()) {
   const meses = [...new Set([...encuestas.map(r => r.mes), ...citas.filter(c => c.n > 0).map(c => c.mes)])].sort();
   return meses.map(mes => {
     const del = encuestas.filter(r => r.mes === mes);
@@ -261,7 +428,7 @@ export function consolidar(encuestas = [], citas = [], eventosPaciente = []) {
     const porCategoria = agrupar(r => r.prestacion ? categorias[r.categoria] || 'Sin categoría' : null)
       .sort((a, b) => etiquetas.indexOf(a.nombre) - etiquetas.indexOf(b.nombre));
     const profesionales = agrupar(r => r.profesional || null).sort(orden);
-    const a = analizar(encuestas, { mes });
+    const a = analizar(encuestas, { mes }, cfg);
     const r = reincidencia(eventosPaciente, mes);
     return { mes, agendadas, completa, atendidas, nsp, tardias, anticipadas, faltas, asistencias, recuperados, verificados,
       valorPerdido, valorAtendido, sinValor, prestaciones, categorias: porCategoria, profesionales,
@@ -271,18 +438,6 @@ export function consolidar(encuestas = [], citas = [], eventosPaciente = []) {
   });
 }
 
-// Acción sugerida por motivo principal, para la lectura del consolidado.
-export const acciones = {
-  contacto: 'Actualiza el teléfono en la ficha al agendar.',
-  no_contesta: 'Prueba otro horario de llamada o un mensaje el día anterior.',
-  fonasa: 'Verifica el convenio del profesional al agendar.',
-  duplicada: 'Revisa horas duplicadas antes de confirmar.',
-  anticipacion: 'Agrega un recordatorio cuando la reserva supera 14 días.',
-  reincidente: 'Confirma dos veces a pacientes con faltas previas.',
-  agenda: 'Reduce los cambios y bloqueos de agenda del centro.',
-  confirmo: 'Refuerza el recordatorio el mismo día de la cita.',
-  otro: 'Revisa las categorías escritas en «Otro motivo».'
-};
 const fmt = n => n.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 export const pesos = n => '$' + Math.round(n).toLocaleString('es-CL');
 const nombreMes = m => { const [y, n] = m.split('-').map(Number); return new Date(y, n - 1, 1).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }); };
@@ -301,7 +456,7 @@ export function hallazgos(m, previo) {
       if (Math.abs(v) >= 0.05) out.push(`Frente a ${nombreMes(previo.mes)}, la tasa combinada ${v > 0 ? 'subió' : 'bajó'} ${fmt(Math.abs(v))} pp.`);
     }
   }
-  if (m.motivo) out.push(`El motivo más frecuente es «${m.motivo.nombre}» (${fmt(m.motivo.parte)} % de las faltas con motivo). ${acciones[m.motivo.id] || ''}`.trim());
+  if (m.motivo) out.push(`El motivo más frecuente es «${m.motivo.nombre}» (${fmt(m.motivo.parte)} % de las faltas con motivo). ${m.motivo.accion || ''}`.trim());
   if (m.reincidentes) out.push(`${m.reincidentes} ${m.reincidentes === 1 ? 'paciente reincide' : 'pacientes reinciden'} y ${m.reincidentes === 1 ? 'concentra' : 'concentran'} el ${fmt(m.concentracion)} % de las faltas del mes.`);
   if (m.valorPerdido) {
     const top = m.prestaciones.find(p => p.valorPerdido);
@@ -313,4 +468,31 @@ export function hallazgos(m, previo) {
   if (m.faltas && m.verificados) out.push(`Se recuperó el ${fmt(m.recuperadosPct)} % de los cupos perdidos (${m.recuperados} de ${m.faltas}).`);
   else if (m.faltas) out.push('Falta verificar si se ocuparon los cupos: marca «Sí, se ocupó» o «No se ocupó» en cada encuesta.');
   return out;
+}
+
+// Respuestas adicionales del mes. filas: agregados {mes, tipo, pregunta, valor, n}; el texto libre llega sin
+// valor y solo se cuenta. Por opción: respuestas y cuántas fueron faltas; en números, promedios y rango.
+export function resumenRespuestas(filas = [], mes = '', cfg = configEncuesta()) {
+  const del = filas.filter(r => r.mes === mes);
+  return cfg.adicionales.map(p => {
+    const propias = del.filter(r => r.pregunta === String(p.id)), n = propias.reduce((s, r) => s + r.n, 0);
+    const base = { id:p.id, nombre:p.nombre, tipo:p.tipo, aplica:p.aplica, activo:p.activo, n, faltas:propias.filter(r => esFalta(r.tipo)).reduce((s, r) => s + r.n, 0) };
+    if (p.tipo === 'seleccion' || p.tipo === 'si_no') {
+      const opciones = p.opciones.map(o => ({ codigo:o.codigo, nombre:o.nombre, activo:o.activo, n:0, faltas:0 }));
+      for (const r of propias) {
+        let o = opciones.find(o => o.codigo === r.valor);
+        if (!o) opciones.push(o = { codigo:String(r.valor), nombre:String(r.valor), activo:false, n:0, faltas:0 });
+        o.n += r.n;
+        if (esFalta(r.tipo)) o.faltas += r.n;
+      }
+      return { ...base, opciones:opciones.filter(o => o.activo || o.n) };
+    }
+    if (p.tipo === 'numero') {
+      const valores = propias.filter(r => typeof r.valor === 'number');
+      const promedio = f => { const v = valores.filter(f), c = v.reduce((s, r) => s + r.n, 0); return c ? v.reduce((s, r) => s + r.valor * r.n, 0) / c : null; };
+      return { ...base, promedio:promedio(() => true), promedioFaltas:promedio(r => esFalta(r.tipo)), promedioAsistio:promedio(r => r.tipo === 'asistio'),
+        minimo:valores.length ? Math.min(...valores.map(r => r.valor)) : null, maximo:valores.length ? Math.max(...valores.map(r => r.valor)) : null };
+    }
+    return base;
+  }).filter(q => q.activo || q.n);
 }

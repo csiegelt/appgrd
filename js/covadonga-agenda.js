@@ -1,4 +1,4 @@
-import { especialidades, eventos, esFalta, motivos, pesos } from './covadonga-datos.js';
+import { especialidades, eventos, esFalta, pesos } from './covadonga-datos.js';
 import { filas, estados, desdeOCR, validarFila, rutValido, telefonos, formatearRut, formatearFono } from './covadonga-filas.js';
 import { reconocer } from './covadonga-ocr.js';
 
@@ -14,7 +14,8 @@ const celda = (tag, text) => {
 };
 // encuesta: abrir(r, lugar) prepara el formulario único dentro de la tarjeta (con los datos
 // guardados si se está editando), mover(lugar) lo traslada sin perder lo escrito, cerrar() lo
-// devuelve a su lugar y eliminar(r) borra la encuesta registrada de la cita.
+// devuelve a su lugar y eliminar(r) borra la encuesta registrada de la cita. motivo(c) y respuestas(e)
+// entregan los textos vigentes para el resumen de la tarjeta.
 export function agenda({encuesta, modo, operar, api, avisar}) {
   // abierto: día cuya lista se consultó. La agenda no guarda estados; el estado final viene de la encuesta.
   // desplegada: cita con la tarjeta abierta. preparada: cita cargada en el formulario.
@@ -63,8 +64,8 @@ export function agenda({encuesta, modo, operar, api, avisar}) {
       // Resumen de la encuesta guardada, con opciones para corregirla o eliminarla.
       const e=r.encuesta||{};
       body.append(celda('p',['Encuesta registrada · Estado final: '+(eventos[r.tipo]||'sin detalle'),
-        ...(e.motivo?['Motivo: '+motivos[e.motivo]?.[0]]:[]),...(e.profesional?['Profesional: '+e.profesional]:[]),
-        ...(e.prestacion?['Prestación: '+e.prestacion+(e.valor!=null?' ('+pesos(e.valor)+')':'')]:[])].join(' · ')+'.'));
+        ...(e.motivo?['Motivo: '+encuesta.motivo(e.motivo)]:[]),...(e.profesional?['Profesional: '+e.profesional]:[]),
+        ...(e.prestacion?['Prestación: '+e.prestacion+(e.valor!=null?' ('+pesos(e.valor)+')':'')]:[]),...encuesta.respuestas(e)].join(' · ')+'.'));
       const botones=celda('div'), cambiar=celda('button','Editar encuesta'), borrar=celda('button','Eliminar encuesta');
       botones.className='acciones-encuesta';cambiar.type=borrar.type='button';
       cambiar.className='outline';borrar.className='plain peligro';

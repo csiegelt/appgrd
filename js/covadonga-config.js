@@ -1,7 +1,7 @@
-import { categorias, eventos, itemCatalogo, pesos } from './covadonga-datos.js';
+import { categorias, eventos, recuperaciones, itemCatalogo, pesos, tiposPregunta, aplicaPregunta, protegidas, configEncuesta } from './covadonga-datos.js';
 
-// Configuración: especialidades, profesionales y prestaciones (con categoría y valor), y encuestas
-// registradas. leer() entrega el catálogo vigente; cambiar(accion, tabla, item) lo guarda en Supabase
+// Configuración: especialidades, profesionales y prestaciones (con categoría y valor), preguntas de la
+// encuesta y encuestas registradas. leer() entrega el catálogo vigente; cambiar(accion, tabla, item) lo guarda en Supabase
 // o en el modo de prueba; registros lista, abre en la agenda y elimina encuestas.
 const $ = id => document.getElementById(id);
 const html = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -12,12 +12,17 @@ const nombreMes = m => { const [y, n] = m.split('-').map(Number); return new Dat
 const textos = {
   prestaciones: { nueva:'Nueva prestación', editar:'Editar prestación', agregar:'Agregar prestación', singular:'la prestación', o:'a' },
   especialidades: { nueva:'Nueva especialidad', editar:'Editar especialidad', agregar:'Agregar especialidad', singular:'la especialidad', o:'a' },
-  profesionales: { nueva:'Nuevo profesional', editar:'Editar profesional', agregar:'Agregar profesional', singular:'el profesional', o:'o' }
+  profesionales: { nueva:'Nuevo profesional', editar:'Editar profesional', agregar:'Agregar profesional', singular:'el profesional', o:'o' },
+  preguntas: { nueva:'Nueva pregunta', editar:'Editar pregunta', agregar:'Agregar pregunta', singular:'la pregunta', o:'a' }
 };
+const simples = ['prestaciones', 'especialidades', 'profesionales'];
+// Controles cuyo bloqueo decide este módulo: la app los respeta al habilitar la pantalla.
+const bloquear = (el, v) => { el.dataset.propio = ''; el.dataset.bloqueado = v ? '1' : ''; el.disabled = v; };
+const atributoBloqueo = v => v ? ' data-propio data-bloqueado="1" disabled' : ' data-propio data-bloqueado=""';
 const plural = { consulta:['consulta','consultas'], procedimiento:['procedimiento','procedimientos'], examen:['examen','exámenes'] };
 const orden = Object.keys(categorias);
 const tabla = (cols, rows) => `<div class="table"><table class="cfg-tabla"><thead><tr>${cols.map(c => `<th${c.num ? ' class="num"' : ''}>${c.t ?? c}</th>`).join('')}</tr></thead><tbody>${
-  rows.map(r => `<tr>${r.map((v, i) => `<td${cols[i].num ? ' class="num"' : ''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  rows.map(r => `<tr>${r.map((v, i) => `<td${cols[i].num ? ' class="num"' : ''} data-l="${html(cols[i].t ?? cols[i])}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const vacio = t => `<p class="empty">${t}</p>`;
 const estado = (activo, o) => `<span class="etiqueta ${activo ? 'activa' : 'inactiva'}">${activo ? 'Activ' + o : 'Inactiv' + o}</span>`;
 const acciones = (id, nombre, editar = 'Editar') => `<div class="acciones">${editar ? `<button type="button" class="plain" data-accion="editar" data-id="${html(id)}" aria-label="${editar} ${html(nombre)}">${editar}</button>` : ''}<button type="button" class="plain peligro" data-accion="eliminar" data-id="${html(id)}" aria-label="Eliminar ${html(nombre)}">Eliminar</button></div>`;
@@ -30,7 +35,7 @@ function opciones(sel, pares, placeholder) {
 
 export function configuracion({ leer, cambiar, registros, operar, avisar }) {
   let pestana = 'prestaciones', lista = [], mesCargado = '', cargando = false;
-  const editando = { prestaciones:null, especialidades:null, profesionales:null };
+  const editando = { prestaciones:null, especialidades:null, profesionales:null, preguntas:null };
   const panel = t => $('cfg-' + t), formulario = t => panel(t).querySelector('form');
   const filtro = (t, k) => panel(t).querySelector(`[data-filtro="${k}"]`);
   const nombreEsp = id => leer().especialidades.find(e => e.id === id)?.nombre;
@@ -83,14 +88,15 @@ export function configuracion({ leer, cambiar, registros, operar, avisar }) {
     const x = leer()[t].find(x => x.id === id);
     if (!x) return;
     const extra = t === 'especialidades' ? ' Solo es posible si no tiene profesionales ni prestaciones.' : '';
-    if (!confirm(`¿Eliminar ${textos[t].singular} «${x.nombre}»? Las encuestas ya registradas conservan el nombre.${extra}`)) return;
+    if (!confirm(t === 'preguntas' ? `¿Eliminar la pregunta «${x.nombre}»? Solo es posible si aún no tiene respuestas; si las tiene, desactívala.`
+      : `¿Eliminar ${textos[t].singular} «${x.nombre}»? Las encuestas ya registradas conservan el nombre.${extra}`)) return;
     operar(async () => {
       await cambiar('eliminar', t, { id });
       if (editando[t] === id) formulario(t).reset();
       avisar(`Se eliminó «${x.nombre}».`, false, false);
     });
   }
-  for (const t of Object.keys(textos)) {
+  for (const t of simples) {
     const f = formulario(t);
     f.elements.valor?.addEventListener('input', () => {
       const d = f.elements.valor.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 8);
@@ -119,7 +125,161 @@ export function configuracion({ leer, cambiar, registros, operar, avisar }) {
     panel(t).querySelectorAll('[data-filtro]').forEach(el => { el.oninput = render; });
   }
 
+  // Preguntas de la encuesta: formulario con editor de opciones y la encuesta completa, en orden.
+  const fp = formulario('preguntas'), ep = fp.elements, editorOp = fp.querySelector('[data-opciones]'), listaOp = fp.querySelector('[data-lista-opciones]');
+  const agregarOp = fp.querySelector('[data-agregar-opcion]');
+  let preguntaActual = null;
+  opciones(ep.tipo, Object.entries(tiposPregunta));
+  opciones(ep.aplica, Object.entries(aplicaPregunta));
+  function filaOpcion(o = {}, clave = null) {
+    const li = document.createElement('li'), fija = !!o.codigo && (protegidas[clave] ?? []).includes(o.codigo);
+    li.className = 'opcion';
+    if (o.codigo) li.dataset.codigo = o.codigo;
+    li.innerHTML = `<input name="op-nombre" maxlength="60" required spellcheck="false" placeholder="Nombre de la opción">${clave === 'motivo'
+      ? '<input name="op-ayuda" maxlength="160" spellcheck="false" placeholder="Descripción para recepción (opcional)"><input name="op-accion" maxlength="160" spellcheck="false" placeholder="Acción sugerida en el consolidado (opcional)">' : ''}
+      <div class="op-pie"><label class="check"><input type="checkbox" name="op-activo"${atributoBloqueo(o.codigo === 'Sin dato')}>Activa</label>${fija ? '<span class="etiqueta base">Protegida</span>' : ''}
+      <span class="op-botones"><button type="button" class="plain" data-op="subir">Subir</button><button type="button" class="plain" data-op="bajar">Bajar</button>${fija ? '' : '<button type="button" class="plain peligro" data-op="quitar">Quitar</button>'}</span></div>`;
+    li.querySelector('[name=op-nombre]').value = o.nombre ?? '';
+    for (const k of ['ayuda', 'accion']) { const el = li.querySelector(`[name=op-${k}]`); if (el) el.value = o[k] ?? ''; }
+    li.querySelector('[name=op-activo]').checked = o.activo !== false;
+    return li;
+  }
+  // Nombres accesibles numerados y límites: subir la primera, bajar la última y quitar con dos opciones.
+  function numerarOpciones() {
+    const filas = [...listaOp.children];
+    filas.forEach((li, i) => {
+      const n = i + 1;
+      li.querySelector('[name=op-nombre]').setAttribute('aria-label', `Opción ${n}`);
+      li.querySelector('[name=op-ayuda]')?.setAttribute('aria-label', `Descripción de la opción ${n}`);
+      li.querySelector('[name=op-accion]')?.setAttribute('aria-label', `Acción sugerida de la opción ${n}`);
+      li.querySelector('[name=op-activo]').setAttribute('aria-label', `Opción ${n} activa`);
+      for (const b of li.querySelectorAll('[data-op]')) {
+        b.setAttribute('aria-label', `${b.textContent} opción ${n}`);
+        bloquear(b, b.dataset.op === 'subir' ? i === 0 : b.dataset.op === 'bajar' ? i === filas.length - 1 : filas.length <= 2);
+      }
+    });
+    agregarOp.hidden = filas.length >= 30;
+  }
+  function tipoElegido() {
+    const seleccion = ep.tipo.value === 'seleccion';
+    editorOp.hidden = editorOp.disabled = !seleccion;
+    while (seleccion && listaOp.children.length < 2) listaOp.append(filaOpcion({}, preguntaActual?.clave));
+    fp.querySelector('[data-opciones-ayuda]').textContent = preguntaActual?.clave === 'motivo'
+      ? 'La descripción guía a recepción; la acción sugerida aparece en la lectura del consolidado cuando el motivo es el principal.'
+      : 'Desactiva las opciones que ya no uses: las encuestas anteriores las conservan.';
+    numerarOpciones();
+  }
+  function prepararPregunta(p) {
+    preguntaActual = p;
+    const base = !!p?.clave;
+    ep.nombre.value = p?.nombre ?? ''; ep.ayuda.value = p?.ayuda ?? '';
+    ep.tipo.value = p?.tipo ?? 'seleccion'; ep.aplica.value = p?.aplica ?? 'todas';
+    ep.obligatoria.checked = p?.obligatoria ?? false; ep.activo.checked = p?.activo ?? true;
+    for (const el of [ep.tipo, ep.aplica, ep.obligatoria, ep.activo]) bloquear(el, base);
+    fp.querySelector('[data-explica]').textContent = base ? 'Pregunta base: alimenta los indicadores. Cambia su texto y sus opciones; las protegidas se pueden renombrar o desactivar, pero no quitar.'
+      : p ? 'Los cambios valen para las próximas encuestas; las respuestas registradas se conservan.' : 'Se agrega al final de la encuesta, en la tarjeta del paciente.';
+    listaOp.replaceChildren(...(p?.tipo === 'seleccion' ? p.opciones : []).map(o => filaOpcion(o, p.clave)));
+    tipoElegido();
+  }
+  ep.tipo.onchange = tipoElegido;
+  editorOp.onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b === agregarOp) {
+      const li = filaOpcion({}, preguntaActual?.clave);
+      listaOp.append(li); numerarOpciones(); li.querySelector('input').focus();
+      return;
+    }
+    const li = b.closest('li.opcion');
+    if (!li) return;
+    if (b.dataset.op === 'quitar') {
+      const vecina = li.nextElementSibling || li.previousElementSibling;
+      li.remove(); numerarOpciones(); vecina?.querySelector('input').focus();
+      return;
+    }
+    if (b.dataset.op === 'subir') li.previousElementSibling?.before(li);
+    if (b.dataset.op === 'bajar') li.nextElementSibling?.after(li);
+    numerarOpciones();
+    (b.disabled ? li.querySelector('input') : b).focus();
+  };
+  function editarPregunta(id) {
+    const p = leer().preguntas?.find(p => p.id === id);
+    if (!p) return;
+    fp.reset();
+    editando.preguntas = id;
+    prepararPregunta(p);
+    titulos('preguntas');
+    fp.scrollIntoView({ block:'nearest' });
+    ep.nombre.focus();
+  }
+  fp.onreset = () => { editando.preguntas = null; queueMicrotask(() => { if (editando.preguntas === null) prepararPregunta(null); titulos('preguntas'); }); };
+  fp.onsubmit = e => {
+    e.preventDefault();
+    if (!fp.reportValidity()) return;
+    const valor = (li, k) => li.querySelector(`[name=op-${k}]`)?.value ?? null;
+    let item;
+    try {
+      item = itemCatalogo('preguntas', { id:editando.preguntas, nombre:ep.nombre.value, ayuda:ep.ayuda.value, tipo:ep.tipo.value, aplica:ep.aplica.value,
+        obligatoria:ep.obligatoria.checked, activo:ep.activo.checked,
+        opciones:[...listaOp.children].map(li => ({ codigo:li.dataset.codigo || null, nombre:valor(li, 'nombre'), ayuda:valor(li, 'ayuda'),
+          accion:valor(li, 'accion'), activo:li.querySelector('[name=op-activo]').checked })) });
+    } catch (err) { return avisar(err.message, true); }
+    operar(async () => {
+      await cambiar('guardar', 'preguntas', item);
+      fp.reset();
+      avisar(`«${item.nombre}» quedó ${item.id ? 'actualizada' : 'agregada a la encuesta'}.`, false, false);
+    });
+  };
+  // Cambio de orden de las preguntas adicionales; el foco vuelve al mismo botón de la pregunta movida.
+  function mover(id, paso, accion) {
+    const ids = configEncuesta(leer().preguntas).adicionales.map(p => p.id), i = ids.indexOf(id), j = i + paso;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    operar(async () => { await cambiar('ordenar', 'preguntas', { ids }); avisar('Orden de la encuesta actualizado.', false, false); })
+      .then(() => panel('preguntas').querySelector(`[data-accion="${accion}"][data-id="${id}"]:enabled`)?.focus());
+  }
+  panel('preguntas').querySelector('[data-lista]').onclick = e => {
+    const b = e.target.closest('button[data-accion]');
+    if (!b) return;
+    const id = Number(b.dataset.id);
+    if (b.dataset.accion === 'ir') return elegir(b.dataset.id, true);
+    if (b.dataset.accion === 'editar') return editarPregunta(id);
+    if (b.dataset.accion === 'eliminar') return eliminar('preguntas', id);
+    mover(id, b.dataset.accion === 'subir' ? -1 : 1, b.dataset.accion);
+  };
+  function renderPreguntas() {
+    const c = leer(), cfg = configEncuesta(c.preguntas);
+    const chip = ([t, k = '']) => `<span class="etiqueta ${k}">${html(t)}</span>`;
+    const opcionesVista = p => `<ul class="opciones-vista">${p.opciones.map(o => `<li${o.activo ? '' : ' class="inactiva"'}>${html(o.nombre)}${o.activo ? '' : ' (inactiva)'}</li>`).join('')}</ul>`;
+    const boton = (accion, id, texto, nombre, bloqueado = false) => `<button type="button" class="plain${accion === 'eliminar' ? ' peligro' : ''}" data-accion="${accion}" data-id="${html(id)}" aria-label="${html((texto + ' ' + nombre).trim())}"${atributoBloqueo(bloqueado)}>${texto}</button>`;
+    const item = (n, titulo, chips, cuerpo, botones = '', clase = '') => `<li class="pregunta${clase}"><span class="num" aria-hidden="true">${n}</span><div class="pregunta-texto"><p class="pregunta-titulo"><strong>${html(titulo)}</strong> ${chips.map(chip).join(' ')}</p>${cuerpo}</div>${botones ? `<div class="acciones">${botones}</div>` : ''}</li>`;
+    const activas = k => c[k].filter(x => x.activo).length;
+    let n = 0;
+    const filas = [
+      item(++n, 'Estado final', [['Fija', 'fija']], `<p class="sub">${Object.values(eventos).map(html).join(' · ')}. Define las tasas.</p>`),
+      item(++n, cfg.edad.nombre, [['Base', 'base']], opcionesVista(cfg.edad), boton('editar', cfg.edad.id, 'Editar', cfg.edad.nombre, !cfg.edad.id)),
+      item(++n, 'Especialidad', [['Catálogo', 'fija']], `<p class="sub">${cantidad(activas('especialidades'), 'activa', 'activas')}, más «Sin dato».</p>`, boton('ir', 'especialidades', 'Ver especialidades', '')),
+      item(++n, 'Profesional', [['Catálogo', 'fija'], ['Opcional']], `<p class="sub">${cantidad(activas('profesionales'), 'activo', 'activos')}, filtrados por especialidad.</p>`, boton('ir', 'profesionales', 'Ver profesionales', '')),
+      item(++n, 'Prestación y valor', [['Catálogo', 'fija'], ['Opcional']], `<p class="sub">${cantidad(activas('prestaciones'), 'prestación activa', 'prestaciones activas')}; el valor se propone desde el catálogo.</p>`, boton('ir', 'prestaciones', 'Ver prestaciones', '')),
+      item(++n, '¿Se recuperó el cupo?', [['Fija', 'fija'], [aplicaPregunta.inasistencia]], `<p class="sub">${Object.values(recuperaciones).map(html).join(' · ')}.</p>`),
+      item(++n, cfg.motivo.nombre, [['Base', 'base'], [aplicaPregunta.inasistencia]], opcionesVista(cfg.motivo), boton('editar', cfg.motivo.id, 'Editar', cfg.motivo.nombre, !cfg.motivo.id)),
+      ...cfg.adicionales.map((p, i, todas) => item(++n, p.nombre, [[tiposPregunta[p.tipo]], [aplicaPregunta[p.aplica]], ...(p.obligatoria ? [['Obligatoria', 'activa']] : []),
+        ...(p.activo ? [] : [['Inactiva', 'inactiva']])], (p.ayuda ? `<p class="sub">${html(p.ayuda)}</p>` : '') + (p.opciones.length ? opcionesVista(p) : ''),
+        boton('subir', p.id, 'Subir', p.nombre, i === 0) + boton('bajar', p.id, 'Bajar', p.nombre, i === todas.length - 1) + boton('editar', p.id, 'Editar', p.nombre) + boton('eliminar', p.id, 'Eliminar', p.nombre),
+        p.activo ? ' adicional' : ' adicional apagada'))
+    ];
+    const lista = panel('preguntas').querySelector('[data-lista]');
+    lista.innerHTML = filas.join('') + (cfg.adicionales.length ? '' : '<li class="pregunta vacia"><p class="empty">Aún no hay preguntas adicionales. Agrega la primera con el formulario: por ejemplo, si se envió recordatorio o por qué medio se confirmó la cita.</p></li>');
+    const inactivas = cfg.adicionales.filter(p => !p.activo).length;
+    panel('preguntas').querySelector('[data-resumen]').textContent = [cantidad(n, 'pregunta', 'preguntas'), cantidad(cfg.adicionales.length, 'adicional', 'adicionales'),
+      ...(inactivas ? [cantidad(inactivas, 'inactiva', 'inactivas')] : [])].join(' · ');
+  }
+
+  prepararPregunta(null);
+  titulos('preguntas');
+
   function render() {
+    renderPreguntas();
     const c = leer(), esp = c.especialidades.map(e => [e.id, e.nombre + (e.activo ? '' : ' (inactiva)')]);
     opciones(formulario('prestaciones').elements.categoria, Object.entries(categorias), 'Seleccionar');
     opciones(formulario('prestaciones').elements.especialidad_id, esp, 'Todas las especialidades');

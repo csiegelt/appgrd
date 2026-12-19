@@ -148,7 +148,7 @@ test('Vercel build publishes teaching resources but excludes server sources, dat
   // y todos reenvían al mismo manejador.
   assert.equal(config.functions['api/covadonga/**/*.mjs'].maxDuration,60);
   const general=(await import('../api/[...path].mjs')).default;
-  for(const ruta of ['panel','entrar','salir','encuestas','meses','agenda/dia','agenda/guardar','catalogo/guardar','catalogo/eliminar','registros/listar','registros/editar','registros/eliminar']){
+  for(const ruta of ['panel','entrar','salir','encuestas','meses','agenda/dia','agenda/guardar','catalogo/guardar','catalogo/eliminar','catalogo/ordenar','registros/listar','registros/editar','registros/eliminar']){
     const partes=ruta.split('/'), archivo='../api/covadonga/'+[...partes.slice(0,-1),'[ruta].mjs'].join('/');
     assert.equal((await import(archivo)).default,general,ruta);
   }
